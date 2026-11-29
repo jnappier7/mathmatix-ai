@@ -45,6 +45,7 @@
 'use strict';
 
 const { parseCleanProblem, verifyAnswer, isEquationSideFragment, hasVariableEquation } = require('../mathSolver');
+const { isPosable, isBareValue, answersArithmetic } = require('./boardValue');
 const { normalizeMathOperators, normalizeMathUnicode } = require('../mathUnicodeNormalizer');
 
 // ---------------------------------------------------------------------------
@@ -221,7 +222,12 @@ function detectFinalSolution(studentText) {
 // "#3" never match. Correctness is judged upstream by the math engine.
 function detectBareFinalAnswer(studentText) {
   if (!studentText || typeof studentText !== 'string') return null;
-  const t = studentText.trim();
+  // The math keyboard sends LaTeX: "-\\frac{1}{4}" is the bare answer -1/4.
+  const t = studentText.trim()
+    .replace(/^\\\(|\\\)$|^\$|\$$/g, '').trim()
+    .replace(/(\d)\s*\\[dt]?frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, '$1 $2/$3')   // a mixed number
+    .replace(/\\[dt]?frac\s*\{\s*(-?\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, '$1/$2')
+    .replace(/[−–]/g, '-');
   if (t.length === 0 || t.length > 24) return null;
   if (/[?]$/.test(t)) return null;
   const m = t.match(RX_BARE_FINAL_ANSWER);
@@ -234,8 +240,8 @@ function detectBareFinalAnswer(studentText) {
 function bareAnswerToTex(ans) {
   let m = ans.match(/^(-?\d+)\s+(\d+)\/(\d+)$/); // mixed number
   if (m) return `${m[1]}\\frac{${m[2]}}{${m[3]}}`;
-  m = ans.match(/^(-?\d+)\/(\d+)$/);             // simple fraction
-  if (m) return `\\frac{${m[1]}}{${m[2]}}`;
+  m = ans.match(/^(-?)(\d+)\/(\d+)$/);           // simple fraction; the sign goes in front
+  if (m) return `${m[1]}\\frac{${m[2]}}{${m[3]}}`;
   return ans;
 }
 
@@ -430,7 +436,10 @@ function looksLikeProblemStatement(text) {
 // REPLACE a problem already pinned on the board — an intermediate
 // equation like "3x = 21" carries no cue and must never be mistaken for
 // a new problem to re-pose.
-const NEW_PROBLEM_CUE = /\b(solve|factor|simplify|expand|evaluate|graph|compute|calculate|find|what\s+is|new\s+problem|next\s+problem|another\s+(?:one|problem))\b/i;
+// "what is" opens a problem only when math follows it: "what is 3/4 + 1/2",
+// never "what is left after the 5/6" — that question cleared a student's card
+// and pinned the 5/6 it mentioned as a new problem (owner's phone, 2026-11-28).
+const NEW_PROBLEM_CUE = /\b(?:solve|factor|simplify|expand|evaluate|graph|compute|calculate|find|new\s+problem|next\s+problem|another\s+(?:one|problem))\b|\bwhat(?:'s|\s+is)\s+(?=\\\(|\\\[|\$|\\frac|\\sqrt|[-−(]?\s*\d)/i;
 
 // The clause a student's cue verb introduces — "solve 3x - 7 = 11. i did
 // 3x = 11 - 7 = 4 so x = 4/3" → "3x - 7 = 11". A message that hands over a
@@ -495,6 +504,9 @@ function detectStudentStatedProblem(rawMessage) {
     if (!posed) continue;
     if (!looksLikeProblemStatement(statement)) continue;
     if (numericFragmentBesideEquation(posed.tex, studentMessage)) continue;
+    // A lone value is an ANSWER or a mention, not a problem, unless the words
+    // ask for something to be done to it (boardValue.js).
+    if (!isPosable(posed.tex, statement)) continue;
     return posed;
   }
   return null;
@@ -510,9 +522,21 @@ function problemOfferedLastTurn(recentAssistantMessages, studentMessage) {
   const text = typeof last === 'string' ? last : (last && last.content);
   if (!text || typeof text !== 'string') return null;
   const cue = text.match(TUTOR_NEW_PROBLEM_CUE);
-  if (!cue) return null;
-  // Read from the cue on: a greeting's opening small talk is not the problem.
-  return detectPosedProblem(text.slice(cue.index));
+  if (cue) {
+    // Read from the cue on: a greeting's opening small talk is not the problem.
+    const offered = detectPosedProblem(text.slice(cue.index));
+    return offered && isPosable(offered.tex, text) ? offered : null;
+  }
+  // No cue, but the tutor ASKED one: "…what is −3/4 + 1/2? Or pick another
+  // topic." The student's reply answers that question, so that question is
+  // the problem — not the answer they typed, which is what used to be pinned.
+  // Only a question holding something to DO counts (never a lone value).
+  const questions = text.split(/(?<=[.!?])\s+/).filter((q) => /\?\s*$/.test(q));
+  for (let i = questions.length - 1; i >= 0; i--) {
+    const asked = detectPosedProblem(questions[i]);
+    if (asked && !isBareValue(asked.tex)) return asked;
+  }
+  return null;
 }
 
 // A problem detected in the tutor's reply that is just one of the student's
@@ -551,6 +575,11 @@ function pinnedEquationAnswer(pinnedProblem) {
 // was about something else. With no target, judge the stated value itself.
 // When the pin can't be solved here, defer to the engine's verdict as before.
 function answerClosesPin(value, pinnedProblem, diagnosis) {
+  // An arithmetic pin ("5/6 + 1/4") is closed by its own value and by nothing
+  // else — compared exactly, so a right verdict on a side question ("what do
+  // you multiply by?" → 2/2) cannot seal it (owner's phone, 2026-11-28).
+  const arithmetic = answersArithmetic(value, pinnedProblem);
+  if (arithmetic !== null) return arithmetic;
   const pinAnswer = pinnedEquationAnswer(pinnedProblem);
   if (pinAnswer == null) return true;
   const target = diagnosis?.correctAnswer;
@@ -784,6 +813,7 @@ function synthesizeBoardCommands({
       // single ask (not multi-line worked scratch), with a tutor pose cue.
       const tutorFresh = detectPosedProblem(tutorResponse);
       if (tutorFresh
+          && isPosable(tutorFresh.tex, tutorResponse)
           && TUTOR_NEW_PROBLEM_CUE.test(tutorResponse)
           && looksLikeProblemStatement(tutorResponse)
           && normalizeForCompare(tutorFresh.tex) !== normalizeForCompare(pinnedProblem)) {
@@ -805,7 +835,7 @@ function synthesizeBoardCommands({
     if (!posed) posed = problemOfferedLastTurn(_recentAssistantMessages, studentMessage);
     if (!posed) {
       const fromReply = detectPosedProblem(tutorResponse);
-      if (fromReply && !quotesStudentLine(fromReply.tex, studentMessage)) posed = fromReply;
+      if (fromReply && !quotesStudentLine(fromReply.tex, studentMessage) && isPosable(fromReply.tex, tutorResponse)) posed = fromReply;
     }
     // Geometry word problems don't parse as algebra; quote the
     // tutor's question sentence verbatim so the board reflects the

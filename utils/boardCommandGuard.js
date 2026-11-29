@@ -17,6 +17,7 @@
 'use strict';
 
 const { residualRatio, scaffoldBlankIsGiven, isUnsolvedEquation } = require('./pipeline/boardContinuity');
+const { statedValue } = require('./pipeline/boardValue');
 const { parseTileMat } = require('./workspace/tileMat');
 
 // Verbs that map to allowed `apply` operations. Match fuzzy: we only
@@ -541,6 +542,14 @@ function enforcePedagogyRule({
 }
 
 // Is this exactly a line the student built on the board with their hands?
+// Does the card's answer (what follows its last "=", or the whole card) equal,
+// as an exact number, the lone value the student wrote this turn?
+function statesSameValue(cardTex, studentText) {
+    const card = statedValue(String(cardTex || '').split('=').pop());
+    const said = statedValue(String(studentText || '').trim().replace(/[.!]+$/, ''));
+    return !!(card && said && card.n === said.n && card.d === said.d);
+}
+
 function madeByHand(tex, ctx) {
     const norm = normalizeForMatch(tex);
     return !!(norm && ctx.handLines && ctx.handLines.has(norm));
@@ -568,6 +577,12 @@ function evaluate(command, ctx) {
     if (action === 'apply') {
         if (!command.op) {
             return { allowed: false, reason: 'apply_missing_op' };
+        }
+        // A move is named in words ("add 3 to both sides"). A bare number or
+        // fraction is not a move: "1/4" under the move arrow came from the
+        // student's "add 1/4" with the verb lost (owner's phone, 2026-11-28).
+        if (!/[a-z]{3,}/i.test(String(command.op).replace(/\\[a-zA-Z]+/g, ' '))) {
+            return { allowed: false, reason: 'apply_op_names_no_move' };
         }
         if (ctx.workedExample) {
             if (revealsPinnedProblem(command.op, ctx)) {
@@ -615,6 +630,15 @@ function evaluate(command, ctx) {
         }
         if (texMatchesStudentText(command.tex, ctx.combinedText)) {
             return { allowed: true };
+        }
+        // The student's answer is a VALUE, and a value has many spellings:
+        // they type "2/2" or the keyboard sends "-\\frac{1}{4}", the card says
+        // "\\frac{-1}{4}" or "5/6 + 1/4 = \\frac{13}{12}". Text matching failed
+        // on every one of those, so a correct arithmetic answer never closed
+        // its card. Compare what the card states with what the student stated
+        // THIS turn, exactly, as numbers.
+        if (statesSameValue(command.tex, ctx.currentText)) {
+            return { allowed: true, reason: 'verify_value_stated_by_student' };
         }
         return { allowed: false, reason: 'verify_tex_not_in_student_message' };
     }

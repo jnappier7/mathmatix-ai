@@ -23,7 +23,7 @@
 'use strict';
 
 const { dropScratchFragmentPoses, synthesizeAutoClear } = require('./boardSynthesizer');
-const { demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses } = require('./boardContinuity');
+const { demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses, dropValuePoses } = require('./boardContinuity');
 const { applyTurnToLedger } = require('./boardLedger');
 const { hasStartOverIntent } = require('../boardCommandGuard');
 
@@ -121,7 +121,14 @@ function settleBoardTurn({
   now = new Date(), assistanceFor = null, sourceRef = null, tutorText = null,
 } = {}) {
   let cmds = dropFillIns(commands).commands;
-  const events = { demoted: [], promoted: [], answerPoses: [], scratchDropped: [], folded: [], autoCleared: false, examples: [], ungroundedPoses: [] };
+  const events = { demoted: [], promoted: [], answerPoses: [], valuePoses: [], scratchDropped: [], folded: [], autoCleared: false, examples: [], ungroundedPoses: [] };
+
+  // 0a. A lone value is not a problem, whoever posed it (boardValue.js).
+  // First, so a model's stray "5/6" beside the real "5/6 + 1/4" is gone before
+  // the next step counts poses — two poses nobody wrote are both dropped.
+  const values = dropValuePoses(cmds, { message, tutorText });
+  cmds = values.commands;
+  events.valuePoses = values.dropped;
 
   // 0. The problem in focus is the student's (see keepTheStudentsProblem).
   const focusOpen = !!pinTex && lastBoardAction !== 'verify' && lastBoardAction !== 'clear';
@@ -130,13 +137,13 @@ function settleBoardTurn({
   events.examples = kept.examples;
   events.ungroundedPoses = kept.dropped;
 
-  const demote = demoteNonAnswerVerifies(cmds);
+  const focusTex = (ledger && ledger.current && ledger.current.problemTex) || pinTex || null;
+  const demote = demoteNonAnswerVerifies(cmds, focusTex);
   cmds = demote.commands;
   events.demoted = demote.demoted;
 
   // 1b. …and its mirror: the answer to the problem in focus closes the card
   // even when it arrived as a plain line, and is never posed as a problem.
-  const focusTex = (ledger && ledger.current && ledger.current.problemTex) || pinTex || null;
   const answerPose = dropAnswerPoses(cmds, { ledger, pinTex });
   cmds = answerPose.commands;
   events.answerPoses = answerPose.dropped;
