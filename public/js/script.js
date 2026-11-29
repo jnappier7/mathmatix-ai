@@ -4506,51 +4506,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             }
 
-            // Streak momentum — "You're on fire!" send button
-            // 2 correct = "heating up" (glow), 3+ = "on fire!" (flames that grow)
+            // Answers right in a row. The COUNT is shown by the combo chip
+            // (modules/comboMeter.js) and nowhere else: this used to also turn
+            // the send button orange with its own red count badge, and on a
+            // phone the two sat on top of each other over the button the
+            // student needs to tap (owner's screenshot, 2026-11-28). The run is
+            // still counted here for the "nice run" toast when it ends.
             if (data.problemResult) {
-                const sendBtn = document.getElementById('send-button');
                 if (data.problemResult === 'correct') {
                     window._streakCount = (window._streakCount || 0) + 1;
-                    if (sendBtn) {
-                        if (window._streakCount === 2) {
-                            // Heating up — warm glow, no flames yet
-                            sendBtn.classList.add('heating-up');
-                            sendBtn.classList.remove('on-fire');
-                            sendBtn.dataset.streak = window._streakCount;
-                            let badge = sendBtn.querySelector('.streak-badge');
-                            if (!badge) {
-                                badge = document.createElement('span');
-                                badge.className = 'streak-badge';
-                                sendBtn.appendChild(badge);
-                            }
-                            badge.textContent = window._streakCount;
-                        } else if (window._streakCount >= 3) {
-                            // ON FIRE! Flames that grow with streak
-                            sendBtn.classList.remove('heating-up');
-                            sendBtn.classList.add('on-fire');
-                            sendBtn.dataset.streak = window._streakCount;
-                            // Scale flames with streak (3=1x, 5=1.4x, 7=1.8x, capped at 2x)
-                            const fireScale = Math.min(2, 1 + (window._streakCount - 3) * 0.2);
-                            sendBtn.style.setProperty('--fire-scale', fireScale);
-                            let badge = sendBtn.querySelector('.streak-badge');
-                            if (!badge) {
-                                badge = document.createElement('span');
-                                badge.className = 'streak-badge';
-                                sendBtn.appendChild(badge);
-                            }
-                            badge.textContent = window._streakCount;
-                        }
-                    }
                 } else if (data.problemResult === 'incorrect') {
-                    if (window._streakCount >= 2 && sendBtn) {
-                        sendBtn.classList.remove('on-fire', 'heating-up');
-                        sendBtn.style.removeProperty('--fire-scale');
-                        const badge = sendBtn.querySelector('.streak-badge');
-                        if (badge) badge.remove();
-                        if (typeof showToast === 'function') {
-                            showToast(`${window._streakCount} in a row \u2014 nice run!`, 3000);
-                        }
+                    if (window._streakCount >= 2 && typeof showToast === 'function') {
+                        showToast(`${window._streakCount} in a row \u2014 nice run!`, 3000);
                     }
                     window._streakCount = 0;
                 }

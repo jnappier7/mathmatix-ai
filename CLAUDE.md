@@ -743,6 +743,29 @@ npm run seed:all:dry   # preflight + plan, no writes
   blank branch of `/api/student-moves` — delete them once nobody wants the feature back. Voice
   turns an empty box into `?` (`voiceMathJson.tidyLatex`). Pinned by
   `tests/unit/boardFillInsRetired.test.js`.
+- **A value is not a problem (`utils/pipeline/boardValue.js`, 2026-11-28) — and this one is a GRADING
+  rule, board on or off.** Anything that parsed as math could be posed, and a lone number parses: the
+  student's own answer −1/2 was pinned as the problem it answered, and "what is left after the 5/6"
+  cleared a card and pinned "5/6" (the cue `what is` matched). The pin is the verifier's anchor, so
+  the correct 13/12 was graded against "5/6" and the tutor told the student their conversion had a
+  slip; the board then showed "2/2" (a reply to a side question) as the Solved ANSWER. Now: a lone
+  number, fraction, mixed number or variable is posed only when the words ask for something to be
+  done to that one value (`isPosable` / `SINGLE_VALUE_TASK`: "simplify 12/18") — enforced where the
+  synthesizer reads a student or tutor statement AND as `dropValuePoses`, the FIRST step of
+  `settleBoardTurn`, for every other source (the model's own card, both backfills). `what is` opens a
+  problem only when math follows it. On an empty board the problem is the question the tutor ASKED
+  last turn (`problemOfferedLastTurn` reads its last question when there is no "try this" cue). An
+  ARITHMETIC pin has an exact answer (`valueOf` — rationals, no floats; `answersArithmetic` returns
+  true / false / null and null means "no opinion, leave it"): only that value closes it
+  (`answerClosesPin`, `answersProblem`), a different value sent as a verify is demoted, and the guard
+  accepts a closing line whose VALUE the student stated this turn however it was spelled ("2/2",
+  "-\frac{1}{4}", "\frac{-1}{4}" — `statesSameValue`). A move label must name a move in words
+  (`apply_op_names_no_move`). Pinned by `tests/unit/boardValueNotProblem.test.js`, which replays the
+  session. Same screenshots, beside the board: `rehydrateResponse` restores a name placeholder the
+  model wrote back without its closing bracket ("Hey, [Student. Late…" — every intact split is
+  handled, checked exhaustively, so the model emitted it damaged; a roster label "[Student 3]" is
+  left alone), and the run of right answers is shown ONCE — the combo chip, placed above the
+  composer by `--mm-composer-top` — not also as an orange send button with its own red count.
 - **One problem, one card — the board's tail lives in `pipeline/boardSettle.js`.** A `pose` of
   different tex SEALS the card in focus, and a `verify` closes it and drops the pin — so on
   2026-10-05 a model `verify` of `2x + 10 = 26` (not an answer) closed the card, and every

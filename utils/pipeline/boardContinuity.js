@@ -34,6 +34,7 @@
 'use strict';
 
 const { parseLine } = require('./checkWorkSteps');
+const { answersArithmetic, isPosable, isBareValue } = require('./boardValue');
 
 const SAMPLE_POINTS = [-3.7, -1.3, 0.6, 1.9, 2.8, 4.1, 6.3];
 const REL_TOL = 1e-6;
@@ -122,12 +123,18 @@ function isUnsolvedEquation(tex) {
  * really is (dropped outright when the batch already carries that line). Pure;
  * returns { commands, demoted }.
  */
-function demoteNonAnswerVerifies(commands) {
+function demoteNonAnswerVerifies(commands, problemTex = null) {
   const list = Array.isArray(commands) ? commands : [];
   const out = [];
   const demoted = [];
+  let focus = problemTex || null;
   for (const c of list) {
-    if (!c || c.action !== 'verify' || !isUnsolvedEquation(c.tex)) { out.push(c); continue; }
+    if (c && c.action === 'pose' && c.tex) focus = c.tex;
+    // …and a VALUE that is not the value of the arithmetic problem in focus is
+    // not its answer either: "2/2" (the student's reply to a side question)
+    // closed 5/6 + 1/4 as Solved (owner's phone, 2026-11-28).
+    const wrongValue = c && c.action === 'verify' && focus && answersArithmetic(c.tex, focus) === false;
+    if (!c || c.action !== 'verify' || !(isUnsolvedEquation(c.tex) || wrongValue)) { out.push(c); continue; }
     demoted.push(c);
     const dup = list.some(o => o && o.action === 'resolve' && normLine(o.tex) === normLine(c.tex));
     if (!dup) out.push({ action: 'resolve', tex: c.tex });
@@ -168,6 +175,10 @@ function isLinearEquation(eq) {
  * Decided by the math, never by wording or by who wrote the line.
  */
 function answersProblem(answerTex, problemTex) {
+  // An ARITHMETIC problem ("5/6 + 1/4") is answered by its value ("13/12"),
+  // compared exactly. null = not that kind of problem; fall through.
+  const arithmetic = answersArithmetic(answerTex, problemTex);
+  if (arithmetic !== null) return arithmetic;
   const value = answerValue(answerTex);
   if (value === null) return false;
   const a = oneVarEquation(answerTex);
@@ -232,6 +243,27 @@ function dropAnswerPoses(commands, { ledger = null, pinTex = null } = {}) {
   for (const c of list) {
     const hit = c && c.action === 'pose' && c.tex && problems.find(pb => answersProblem(c.tex, pb));
     if (!hit) { kept.push(c); continue; }
+    dropped.push(c);
+    const prev = kept[kept.length - 1];
+    if (prev && prev.action === 'clear') dropped.push(kept.pop());
+  }
+  return { commands: kept, dropped };
+}
+
+/**
+ * A VALUE IS NOT A PROBLEM (boardValue.js has the why). The last line of
+ * defence for every pose source — the model's own card, the synthesizer, the
+ * two backfills: a pose of a lone number, fraction or variable is dropped
+ * unless the words of the turn ask for something to be done to one value
+ * ("simplify 12/18"). Its `clear` goes with it, so the card in focus stays.
+ */
+function dropValuePoses(commands, { message = '', tutorText = '' } = {}) {
+  const list = Array.isArray(commands) ? commands : [];
+  const words = `${message || ''}\n${tutorText || ''}`;
+  const kept = [];
+  const dropped = [];
+  for (const c of list) {
+    if (!c || c.action !== 'pose' || !c.tex || isPosable(c.tex, words)) { kept.push(c); continue; }
     dropped.push(c);
     const prev = kept[kept.length - 1];
     if (prev && prev.action === 'clear') dropped.push(kept.pop());
@@ -318,7 +350,7 @@ function scaffoldBlankIsGiven(scaffoldTex, problemTex, isWholeBlank) {
   return givens.some(g => residualRatio(problemTex, lb ? `${g} = ${shown}` : `${shown} = ${g}`) !== null);
 }
 
-module.exports = {
+module.exports = { dropValuePoses, isBareValue,
   residualRatio,
   isUnsolvedEquation,
   demoteNonAnswerVerifies,
