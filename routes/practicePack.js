@@ -26,6 +26,7 @@ const { normalizedMasteryScore } = require('../utils/masteryScore');
 
 const { anyRole, userHasRole } = require('../utils/roleQuery');
 const { buildSheetHTML, forPaper, openAnswer } = require('../utils/practiceSheet');
+const { resolveTopic, MAX_QUERY_LENGTH } = require('../utils/packTopicResolver');
 // Puppeteer for HTML → PDF rendering
 let puppeteer;
 try {
@@ -204,7 +205,10 @@ async function currentTutorPlanTarget(user) {
 }
 
 async function selectProblemsForPack(user, options = {}) {
-  const { count = DEFAULT_PROBLEM_COUNT, skillId = null } = options;
+  // strict: the caller NAMED the skills (a teacher's class pack). Coming up
+  // short must return what was found — never the grade-band fallback, which
+  // prints an unrelated sheet under the requested title.
+  const { count = DEFAULT_PROBLEM_COUNT, skillId = null, skillIds = null, strict = false } = options;
   const problems = [];
   const excludeIds = [];
 
@@ -215,7 +219,9 @@ async function selectProblemsForPack(user, options = {}) {
   // Determine which skills to pull from
   let targetSkills = [];
 
-  if (skillId) {
+  if (Array.isArray(skillIds) && skillIds.length > 0) {
+    targetSkills = skillIds;
+  } else if (skillId) {
     // Specific skill requested
     targetSkills = [skillId];
   } else {
@@ -324,7 +330,7 @@ async function selectProblemsForPack(user, options = {}) {
 
   // If skill-based selection still returned nothing usable, fall back to
   // grade-band general problems so the user always gets *some* worksheet.
-  if (problems.length === 0) {
+  if (problems.length === 0 && !strict) {
     const gradeBand = gradeLevelToBand(resolveGradeLevel(user)) || thetaToGradeBand(theta);
     return await selectFallbackProblems({ count, gradeBand, targetDifficulty });
   }
@@ -573,6 +579,67 @@ router.get('/generate', isAuthenticated, async (req, res) => {
   }
 });
 
+const MAX_CLASS_PACK_SKILLS = 4;
+
+/**
+ * The skills a class-pack request names, as real catalog skills.
+ *
+ * `skillIds` (comma-separated, what the modal sends once the teacher has
+ * picked) or the older single `skillId`. Every id must be a skill in the
+ * catalog: anything else is free text, and free text is answered with
+ * suggestions — never with a pack (see utils/packTopicResolver.js).
+ *
+ * @returns {Promise<{skills: Array}|{error: object, status: number}>}
+ */
+async function resolveClassPackSkills(raw) {
+  const requested = [...new Set(String(raw || '').split(',').map(s => s.trim()).filter(Boolean))]
+    .slice(0, MAX_CLASS_PACK_SKILLS);
+  if (requested.length === 0) return { status: 400, error: { error: 'Pick a skill first.' } };
+
+  const skills = [];
+  const unknown = [];
+  for (const id of requested) {
+    const skill = await Skill.findOne({ skillId: { $in: skillLookupCandidates(id) }, isActive: true })
+      .select('skillId displayName').lean();
+    if (skill) skills.push({ skillId: id, displayName: skill.displayName });
+    else unknown.push(id);
+  }
+  if (unknown.length > 0) {
+    const suggestions = await resolveTopic(unknown[0], { Skill, Problem });
+    return {
+      status: 404,
+      error: {
+        error: suggestions.length
+          ? `"${unknown[0]}" is not a skill. Pick one of the matching skills.`
+          : `No skill matches "${unknown[0]}". Try a different word, like "slope" or "fractions".`,
+        code: 'UNKNOWN_SKILL',
+        suggestions,
+      },
+    };
+  }
+  return { skills };
+}
+
+/**
+ * Teacher endpoint: find the catalog skills behind a typed topic, so the
+ * teacher confirms what the pack will be about BEFORE it is generated.
+ * GET /api/practice-pack/class-topic-search?q=functions
+ */
+router.get('/class-topic-search', isAuthenticated, async (req, res) => {
+  try {
+    if (!userHasRole(req.user, 'teacher')) {
+      return res.status(403).json({ error: 'Teacher access required' });
+    }
+    const q = String(req.query.q || '').trim().slice(0, MAX_QUERY_LENGTH);
+    if (q.length < 2) return res.json({ success: true, query: q, skills: [] });
+    const skills = await resolveTopic(q, { Skill, Problem });
+    res.json({ success: true, query: q, skills });
+  } catch (error) {
+    logger.error('[PracticePack] Topic search error:', error);
+    res.status(500).json({ error: 'Failed to search skills' });
+  }
+});
+
 /**
  * Teacher endpoint: Generate differentiated practice packs for a class
  * POST /api/practice-pack/class-generate
@@ -584,10 +651,10 @@ router.post('/class-generate', isAuthenticated, async (req, res) => {
       return res.status(403).json({ error: 'Teacher access required' });
     }
 
-    const { skillId, title } = req.body;
-    if (!skillId) {
-      return res.status(400).json({ error: 'skillId is required' });
-    }
+    const resolved = await resolveClassPackSkills(req.body.skillIds || req.body.skillId);
+    if (resolved.error) return res.status(resolved.status).json(resolved.error);
+    const skillIds = resolved.skills.map(s => s.skillId);
+    const skillId = skillIds.join(',');
 
     // Get all students for this teacher
     const students = await User.find({ teacherId: teacher._id, ...anyRole('student') })
@@ -614,7 +681,8 @@ router.post('/class-generate', isAuthenticated, async (req, res) => {
       const medianStudent = tierStudents[Math.floor(tierStudents.length / 2)];
       tierProblems[tierName] = await selectProblemsForPack(medianStudent, {
         count: DEFAULT_PROBLEM_COUNT,
-        skillId
+        skillIds,
+        strict: true
       });
     }
 
@@ -744,8 +812,10 @@ router.get('/class-generate-pdf', isAuthenticated, async (req, res) => {
       return res.status(403).json({ error: 'Teacher access required' });
     }
 
-    const { skillId, tier = 'onLevel' } = req.query;
-    if (!skillId) return res.status(400).json({ error: 'skillId is required' });
+    const { tier = 'onLevel' } = req.query;
+    const resolved = await resolveClassPackSkills(req.query.skillIds || req.query.skillId);
+    if (resolved.error) return res.status(resolved.status).json(resolved.error);
+    const skillIds = resolved.skills.map(s => s.skillId);
 
     const showAnswerKey = req.query.answerKey === 'true';
     const count = Math.min(parseInt(req.query.count) || DEFAULT_PROBLEM_COUNT, MAX_PROBLEMS);
@@ -766,15 +836,18 @@ router.get('/class-generate-pdf', isAuthenticated, async (req, res) => {
       ? tierStudents[Math.floor(tierStudents.length / 2)]
       : teacher; // fallback
 
-    const problems = await selectProblemsForPack(representative, { count, skillId });
+    // strict: these skills or nothing. An unrelated sheet under this title is
+    // worse than an error the teacher can act on.
+    const problems = await selectProblemsForPack(representative, { count, skillIds, strict: true });
 
     if (problems.length === 0) {
-      return res.status(404).json({ error: 'No problems available for this skill and tier.' });
+      return res.status(404).json({ error: 'No printable problems for that skill yet. Pick a different skill.', code: 'NO_PROBLEMS' });
     }
 
-    // Look up skill display name (id-tolerant: see skillLookupCandidates)
-    const skill = await Skill.findOne({ skillId: { $in: skillLookupCandidates(skillId) } });
-    const skillLabel = skill?.displayName || skillId.replace(/-/g, ' ');
+    // The heading names what is on the page: the skill itself, or — for a
+    // multi-skill pack — its skills, which the teacher picked by name.
+    const names = resolved.skills.map(s => s.displayName);
+    const skillLabel = names.length <= 2 ? names.join(' & ') : `${names[0]} & ${names.length - 1} more`;
     const tierLabel = { below: 'Approaching', onLevel: 'On Level', above: 'Advanced' }[tier] || tier;
     const title = `${skillLabel} — ${tierLabel}`;
 
@@ -782,13 +855,13 @@ router.get('/class-generate-pdf', isAuthenticated, async (req, res) => {
 
     const pdfBuffer = await renderWorksheetPdf(html);
 
-    const fileName = `class-pack-${skillId}-${tier}-${Date.now()}.pdf`;
+    const fileName = `class-pack-${skillIds[0].replace(/[^\w.-]+/g, '-')}-${tier}-${Date.now()}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.setHeader('Content-Length', pdfBuffer.length);
     res.send(pdfBuffer);
 
-    logger.info(`[PracticePack] Teacher ${teacher.firstName} generated class pack: ${skillId} (${tier})`);
+    logger.info(`[PracticePack] Teacher ${teacher.firstName} generated class pack: ${skillIds.join(',')} (${tier})`);
 
   } catch (error) {
     logger.error('[PracticePack] Class PDF generation error:', error);
@@ -806,7 +879,9 @@ router.__helpers = {
   toPdfBuffer,
   packFileName,
   activeCourseModuleSkills,
-  generateWorksheetHTML
+  generateWorksheetHTML,
+  selectProblemsForPack,
+  resolveClassPackSkills
 };
 
 module.exports = router;
