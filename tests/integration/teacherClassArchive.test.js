@@ -115,6 +115,21 @@ describe('admin', () => {
     expect(back.body.enrollmentCode).toMatchObject({ isActive: true, archivedAt: null });
   });
 
+  test('class details are editable through the admin PATCH; an empty string clears', async () => {
+    const cls = await full(7);
+    const r = await req().patch(`/api/admin/enrollment-codes/${cls._id}`)
+      .send({ className: '  Geometry  ', period: ' 3 ', gradeLevel: '9th Grade', mathCourse: 'Geometry', description: 'Room 12' });
+    expect(r.status).toBe(200);
+    expect(r.body.enrollmentCode).toMatchObject({ className: 'Geometry', period: '3', gradeLevel: '9th Grade', mathCourse: 'Geometry', description: 'Room 12', isActive: true });
+    const cleared = await req().patch(`/api/admin/enrollment-codes/${cls._id}`).send({ className: '   ', period: '', gradeLevel: 7 });
+    const saved = await EnrollmentCode.findById(cls._id).lean();
+    expect(cleared.status).toBe(200);
+    expect(saved.className).toBe('Geometry');      // a blank name is ignored, never saved
+    expect(saved.period).toBeUndefined();          // '' clears
+    expect(saved.gradeLevel).toBe('9th Grade');    // junk is ignored
+    expect(saved.enrolledStudents).toHaveLength(1); // the roster is untouched
+  });
+
   test('delete refuses a class with students unless forced; an empty one goes', async () => {
     const cls = await full(6);
     expect((await req().delete(`/api/admin/enrollment-codes/${cls._id}`)).status).toBe(409);

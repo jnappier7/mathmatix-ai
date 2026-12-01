@@ -782,7 +782,7 @@ router.post('/enrollment-codes', isAdmin, async (req, res) => {
 router.patch('/enrollment-codes/:codeId', isAdmin, async (req, res) => {
   try {
     const { codeId } = req.params;
-    const { isActive, archived, className, description, expiresAt, maxUses } = req.body;
+    const { isActive, archived, className, description, expiresAt, maxUses, period, gradeLevel, mathCourse } = req.body;
 
     const code = await EnrollmentCode.findById(codeId);
     if (!code) {
@@ -793,8 +793,16 @@ router.patch('/enrollment-codes/:codeId', isAdmin, async (req, res) => {
     if (typeof isActive === 'boolean') code.isActive = isActive;
     // Archive / restore: the same switch a teacher has (routes/teacher.js PATCH /classes/:codeId)
     if (typeof archived === 'boolean') { code.isActive = !archived; code.archivedAt = archived ? new Date() : null; }
-    if (className) code.className = className;
+    if (typeof className === 'string' && className.trim()) code.className = className.trim().slice(0, 100);
     if (description !== undefined) code.description = description;
+    // Class details an admin can correct after the fact. An empty string CLEARS the field;
+    // same caps as the teacher's own PATCH /classes/:codeId. gradeLevel / mathCourse are
+    // only defaults stamped on students as they join — editing them does not touch anyone
+    // already enrolled.
+    const optionalText = (v, max) => String(v).trim().slice(0, max) || undefined;
+    if (typeof period === 'string') code.period = optionalText(period, 20);
+    if (typeof gradeLevel === 'string') code.gradeLevel = optionalText(gradeLevel, 40);
+    if (typeof mathCourse === 'string') code.mathCourse = optionalText(mathCourse, 60);
     if (expiresAt !== undefined) code.expiresAt = expiresAt ? new Date(expiresAt) : null;
     if (maxUses !== undefined) code.maxUses = maxUses;
 

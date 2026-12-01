@@ -112,11 +112,12 @@ document.addEventListener('DOMContentLoaded', () => {
                      style="padding: 12px; cursor: pointer; border-bottom: 1px solid #f0f0f0; transition: background 0.2s;">
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
                         <div style="font-weight: 500; color: #333;">${escapeHtml(c.className || 'Unnamed Class')}${tag(c)}</div>
-                        <div style="display: flex; gap: 4px;">${c.isActive === false ? btn('restore', 'Restore', '#2563eb', c._id) : btn('archive', 'Archive', '#6b7280', c._id)}${btn('delete', 'Delete', '#b91c1c', c._id)}</div>
+                        <div style="display: flex; gap: 4px;">${btn('edit', 'Edit', '#2563eb', c._id)}${c.isActive === false ? btn('restore', 'Restore', '#2563eb', c._id) : btn('archive', 'Archive', '#6b7280', c._id)}${btn('delete', 'Delete', '#b91c1c', c._id)}</div>
                     </div>
                     <div style="font-size: 0.85em; color: #999; margin-top: 4px;">
                         <span style="font-family: monospace; background: #f0f0f0; padding: 2px 6px; border-radius: 3px;">${escapeHtml(c.code)}</span>
                         <span style="margin-left: 10px;"><i class="fas fa-users"></i> ${c.enrolledStudents?.length || 0}</span>
+                        ${c.period ? `<span style="margin-left: 10px;">Period ${escapeHtml(c.period)}</span>` : ''}
                     </div>
                     <div style="font-size: 0.8em; color: #666; margin-top: 4px;">
                         Teacher: ${c.teacherId?.firstName || 'Unknown'} ${c.teacherId?.lastName || ''}
@@ -132,6 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const name = (c && c.className) || 'this class';
                     const n = (c && c.enrolledStudents && c.enrolledStudents.length) || 0;
                     const act = b.dataset.classAct;
+                    if (act === 'edit') { if (c) openClassEditor(c); return; }
                     try {
                         let response;
                         if (act === 'delete') {
@@ -181,6 +183,52 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('[ManageClasses] Load error:', error);
             classListContainer.innerHTML = '<p style="color: #e74c3c; text-align: center; padding: 20px;">Error loading classes</p>';
         }
+    }
+
+    // Edit a class's details in place (routes/admin.js PATCH /enrollment-codes/:id).
+    // The form replaces the row; Save and Cancel both repaint the list.
+    function openClassEditor(c) {
+        const item = classListContainer.querySelector(`.class-list-item[data-class-id="${c._id}"]`);
+        if (!item) return;
+        const field = (key, label, max, placeholder) => `
+            <label style="display: block; font-size: 0.8em; color: #555; margin-bottom: 6px;">${label}
+                <input type="text" data-field="${key}" maxlength="${max}" placeholder="${placeholder}" value="${escapeHtml(c[key] || '')}"
+                       style="display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 1.1em; color: #333; background: #fff;">
+            </label>`;
+        const form = document.createElement('form');
+        form.style.cssText = 'padding: 12px; border-bottom: 1px solid #f0f0f0; background: #f8fafc;';
+        form.innerHTML = `
+            ${field('className', 'Class name', 100, 'e.g., Pre-Algebra')}
+            ${field('period', 'Period', 20, 'e.g., 3 or Block A')}
+            ${field('gradeLevel', 'Grade level', 40, 'e.g., 7th Grade')}
+            ${field('mathCourse', 'Math course', 60, 'e.g., Pre-Algebra')}
+            ${field('description', 'Description', 200, 'Optional note')}
+            <p style="font-size: 0.75em; color: #777; margin: 0 0 8px;">Grade level and math course are defaults for students who join later; students already in the class are not changed.</p>
+            <div style="display: flex; gap: 6px;">
+                <button type="submit" class="btn btn-primary" style="padding: 4px 12px; font-size: 0.85em;">Save</button>
+                <button type="button" data-cancel class="btn btn-tertiary" style="padding: 4px 12px; font-size: 0.85em;">Cancel</button>
+            </div>`;
+        item.replaceWith(form);
+        form.querySelector('[data-field="className"]').focus();
+        form.querySelector('[data-cancel]').addEventListener('click', loadClasses);
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const body = {};
+            form.querySelectorAll('[data-field]').forEach(i => { body[i.dataset.field] = i.value.trim(); });
+            if (!body.className) { alert('A class needs a name.'); return; }
+            const saveBtn = form.querySelector('button[type="submit"]');
+            saveBtn.disabled = true;
+            try {
+                const response = await csrfFetch(`/api/admin/enrollment-codes/${c._id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+                if (currentClassId === c._id) selectedClassName.textContent = body.className;
+                loadClasses();
+            } catch (err) {
+                saveBtn.disabled = false;
+                alert(err.message || 'Could not save the class.');
+            }
+        });
     }
 
     // Select a class
