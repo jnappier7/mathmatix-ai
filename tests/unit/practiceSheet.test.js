@@ -10,7 +10,7 @@
  */
 
 const fs = require('fs');
-const { buildSheetHTML, forPaper, openAnswer, WORK, MAX_PAGES } = require('../../utils/practiceSheet');
+const { buildSheetHTML, forPaper, openAnswer, paperMath, WORK, MAX_PAGES } = require('../../utils/practiceSheet');
 
 const problem = (i, extra = {}) => ({ prompt: `Solve $${i}x = ${i * 2}$`, answer: `ANSWER-${i}`, ...extra });
 const sheet = (over = {}) => buildSheetHTML({
@@ -73,10 +73,50 @@ describe('practice sheet — the owner\'s format', () => {
       { label: 'Slope', problems: [1, 2, 3].map(i => problem(i)) },
       { label: 'Intercepts', problems: [4, 5].map(i => problem(i)) },
     ] });
-    expect(pool(two).match(/class="item sec"/g)).toHaveLength(2);
-    // A section starts on a new row, so an odd one leaves its last cell empty.
-    expect(pool(two).match(/data-nums="[^"]*"/g)).toEqual(['data-nums="1,2"', 'data-nums="3"', 'data-nums="4,5"']);
-    expect(pool(sheet())).not.toContain('class="item sec"');
+    // Problems flow across skills: no blank half-row after an odd one (the
+    // owner's fractions pack printed #1 and #4 each beside an empty cell).
+    expect(pool(two).match(/data-nums="[^"]*"/g)).toEqual(['data-nums="1,2"', 'data-nums="3,4"', 'data-nums="5"']);
+    // Each skill is named once, over its first problem — in whichever column.
+    expect(pool(two).match(/<div class="c-sec">[^<]+<\/div>/g)).toEqual(
+      ['<div class="c-sec">Slope</div>', '<div class="c-sec">Intercepts</div>']);
+    // Row 2: "Intercepts" starts in the RIGHT cell; the left holds a blank
+    // label line so the two prompts sit level.
+    const row2 = pool(two).split('data-nums="3,4"')[1].split('data-nums="5"')[0];
+    expect(row2.indexOf('<div class="c-sec"></div>')).toBeGreaterThan(-1);
+    expect(row2.indexOf('<div class="c-sec"></div>')).toBeLessThan(row2.indexOf('<div class="c-sec">Intercepts</div>'));
+    expect(pool(sheet())).not.toContain('c-sec');
+  });
+
+  test('a skill that starts a row keeps the rule above it', () => {
+    const even = pool(sheet({ groups: [
+      { label: 'Slope', problems: [1, 2].map(i => problem(i)) },
+      { label: 'Intercepts', problems: [3, 4].map(i => problem(i)) },
+    ] }));
+    expect(even.match(/class="item row( brk)?"/g)).toEqual(['class="item row"', 'class="item row brk"']);
+  });
+
+  test('plain-text arithmetic is typeset for paper', () => {
+    expect(paperMath('Subtract: 4/7 - 1/4')).toBe('Subtract: $\\dfrac{4}{7} - \\dfrac{1}{4}$');
+    expect(paperMath('Multiply: 6/4 × 4/15')).toBe('Multiply: $\\dfrac{6}{4} \\times \\dfrac{4}{15}$');
+    expect(paperMath('Subtract: 5 1/2 - 2 1/4')).toBe('Subtract: $5\\dfrac{1}{2} - 2\\dfrac{1}{4}$');
+    expect(paperMath('-3/4')).toBe('$-\\dfrac{3}{4}$');
+    expect(paperMath('10 - 8 = 2. What is 8 + 2?')).toBe('10 − 8 = 2. What is 8 + 2?');
+    expect(paperMath('(2, -3)')).toBe('(2, −3)');
+  });
+
+  test('…and what is not plain arithmetic is left exactly as written', () => {
+    for (const same of ['y = 3/4x + 2', 'Due 1/2/2026', '1/0', '3.5/2', 'a well-known rule', 'Solve $\\frac{1}{2}x - 3 = 5$',
+      '<img src="a/1/2.png">', '21 + ? = 31', '']) {
+      expect(paperMath(same)).toBe(same);
+    }
+    expect(paperMath(null)).toBe('');
+    expect(paperMath(7)).toBe('7');
+  });
+
+  test('the sheet and its key both print the typeset form', () => {
+    const html = sheet({ showAnswerKey: true, groups: [{ label: 'Fractions', problems: [{ prompt: 'Add: 1/6 + 3/7', answer: '25/42' }] }] });
+    expect(html).toContain('Add: $\\dfrac{1}{6} + \\dfrac{3}{7}$');
+    expect(html).toContain('<span class="ak-answer">$\\dfrac{25}{42}$</span>');
   });
 
   test('the answers are never on the student\'s pages, and the key is only printed when asked for', () => {
