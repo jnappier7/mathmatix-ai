@@ -35,6 +35,7 @@
  * drillable skills refreshes every INDEX_TTL.
  */
 const { normalizeOptions, keyLabelOf, LABELS } = require('../mcOptions');
+const { assessOptions } = require('../distractorQuality');
 const { skillLookupCandidates } = require('../skillCanonicalizer');
 const { lowGrade } = require('../gradeBanding');
 const engine = require('./engine');
@@ -172,6 +173,10 @@ function toItem(row) {
     if (ci < 0 || ci >= opts.length) return null; // the item does not say which option is right
     const texts = opts.map((o) => String(o.text));
     if (new Set(texts.map((t) => t.trim().toLowerCase())).size !== texts.length) return null; // two choices alike: no fair pick
+    // The key the only fraction among whole numbers: picked by its shape, no
+    // math needed (owner-hit in a game, 2026-12-01). The screener already
+    // refuses these at serve time; a game must not deal what it won't ask.
+    if (assessOptions(row).issues.some((i) => i.code === 'wrong_type_distractors')) return null;
     return { ...base, kind: 'mc', options: texts, correct: ci };
   }
   const v = row.answer && row.answer.value;
