@@ -159,17 +159,104 @@ const PIC = { ink: '#14212a', grid: '#d7dee3', line: '#1f5fae' };
 // the last choice off the screen. The font is set here: the answer button's display face has a slashed zero.
 const picture = (w, h, width, label, inner, cls = '') => `<svg class="pic${cls}" viewBox="0 0 ${w} ${h}" width="${width}" style="display:block;max-width:100%;height:auto" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="${esc(label)}"><rect width="${w}" height="${h}" rx="6" fill="#fbfbf7"/>${inner}</svg>`;
 
-/** The line through (0, b) with slope p/q (q > 0) on a small grid, one square a unit, two lattice points marked. */
-function lineGraph(p, q, b, { R = 6, u = 14, width = 150 } = {}) {
-  const W = 2 * R * u; const X = (x) => (x + R) * u; const Y = (y) => (R - y) * u; const m = p / q; const f1 = (v) => v.toFixed(1);
+/** A small coordinate grid, one square a unit, with whatever `draw({ X, Y, R, f1 })` puts on it. */
+function gridPic(label, draw, { R = 6, u = 14, width = 150 } = {}) {
+  const W = 2 * R * u; const X = (x) => (x + R) * u; const Y = (y) => (R - y) * u; const f1 = (v) => v.toFixed(1);
   let g = '';
   for (let i = -R; i <= R; i++) g += `<line x1="${X(i)}" y1="0" x2="${X(i)}" y2="${W}" stroke="${PIC.grid}" stroke-width="1"/><line x1="0" y1="${Y(i)}" x2="${W}" y2="${Y(i)}" stroke="${PIC.grid}" stroke-width="1"/>`;
   g += `<line x1="0" y1="${Y(0)}" x2="${W}" y2="${Y(0)}" stroke="${PIC.ink}" stroke-width="1.6"/><line x1="${X(0)}" y1="0" x2="${X(0)}" y2="${W}" stroke="${PIC.ink}" stroke-width="1.6"/>`;
   g += `<text x="${W - 4}" y="${Y(0) - 4}" font-size="11" font-style="italic" text-anchor="end" fill="${PIC.ink}">x</text><text x="${X(0) + 5}" y="11" font-size="11" font-style="italic" fill="${PIC.ink}">y</text>`;
-  const ends = [-R, R].map((x) => { const y = m * x + b; if (Math.abs(y) <= R) return [x, y]; const yy = y > R ? R : -R; return [(yy - b) / m, yy]; });
-  g += `<line x1="${f1(X(ends[0][0]))}" y1="${f1(Y(ends[0][1]))}" x2="${f1(X(ends[1][0]))}" y2="${f1(Y(ends[1][1]))}" stroke="${PIC.line}" stroke-width="2.6" stroke-linecap="round"/>`;
-  g += `<circle cx="${X(0)}" cy="${Y(b)}" r="3.6" fill="${PIC.line}"/><circle cx="${X(q)}" cy="${Y(b + p)}" r="3.6" fill="${PIC.line}"/>`;
-  return picture(W, W, width, `a line through (0, ${num(b)}) and (${num(q)}, ${num(b + p)})`, g, ' sq');
+  return picture(W, W, width, label, g + draw({ X, Y, R, f1 }), ' sq');
+}
+
+/** The line through (0, b) with slope p/q (q > 0), two lattice points marked. */
+function lineGraph(p, q, b, opts = {}) {
+  const m = p / q;
+  return gridPic(`a line through (0, ${num(b)}) and (${num(q)}, ${num(b + p)})`, ({ X, Y, R, f1 }) => {
+    const ends = [-R, R].map((x) => { const y = m * x + b; if (Math.abs(y) <= R) return [x, y]; const yy = y > R ? R : -R; return [(yy - b) / m, yy]; });
+    return `<line x1="${f1(X(ends[0][0]))}" y1="${f1(Y(ends[0][1]))}" x2="${f1(X(ends[1][0]))}" y2="${f1(Y(ends[1][1]))}" stroke="${PIC.line}" stroke-width="2.6" stroke-linecap="round"/>`
+      + `<circle cx="${X(0)}" cy="${Y(b)}" r="3.6" fill="${PIC.line}"/><circle cx="${X(q)}" cy="${Y(b + p)}" r="3.6" fill="${PIC.line}"/>`;
+  }, opts);
+}
+
+/**
+ * The curve y = f(x), sampled and cut where it leaves the window (so 1/x is two pieces), with `dots`
+ * ([[x, y], …]) marked — a vertex, an endpoint, the points a student checks.
+ */
+function curveGraph(f, label, { dots = [], from, to, ...opts } = {}) {
+  return gridPic(label, ({ X, Y, R, f1 }) => {
+    const runs = []; let run = [];
+    for (let x = from != null ? from : -R; x <= (to != null ? to : R) + 1e-9; x += 0.05) {
+      const y = f(x);
+      if (Number.isFinite(y) && Math.abs(y) <= R + 0.01) run.push(`${f1(X(x))},${f1(Y(y))}`); else if (run.length) { runs.push(run); run = []; }
+    }
+    if (run.length) runs.push(run);
+    return runs.filter((r) => r.length > 1).map((r) => `<polyline points="${r.join(' ')}" fill="none" stroke="${PIC.line}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`).join('')
+      + dots.map(([x, y]) => `<circle cx="${f1(X(x))}" cy="${f1(Y(y))}" r="3.6" fill="${PIC.line}"/>`).join('');
+  }, { R: 5, u: 16, ...opts });
+}
+
+/**
+ * Figures on the grid: `shapes` = [{ pts: [[x, y], …], names: ['A', …], image }]. A pre-image is drawn
+ * in ink, an image (`image: true`) in the accent — the way the book prints a transformation.
+ */
+function shapeGraph(shapes, label, opts = {}) {
+  return gridPic(label, ({ X, Y, f1 }) => shapes.map((s) => {
+    const col = s.image ? '#c0392b' : PIC.ink; const cx = s.pts.reduce((t, v) => t + v[0], 0) / s.pts.length; const cy = s.pts.reduce((t, v) => t + v[1], 0) / s.pts.length;
+    const names = (s.names || []).map((n, i) => { const [x, y] = s.pts[i]; const d = Math.hypot(x - cx, y - cy) || 1; return `<text x="${f1(X(x + (0.75 * (x - cx)) / d))}" y="${f1(Y(y + (0.75 * (y - cy)) / d) + 4)}" font-size="11" font-weight="700" text-anchor="middle" fill="${col}">${n}</text>`; }).join('');
+    return `<polygon points="${s.pts.map(([x, y]) => `${f1(X(x))},${f1(Y(y))}`).join(' ')}" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/>${names}`;
+  }).join(''), opts);
+}
+
+/**
+ * A triangle with its three angle measures written in, a tick on each of two (or three) congruent
+ * sides and a square in a right angle — what a "classify the triangle" figure shows. `angles` are the
+ * measures at the bottom-left, bottom-right and top vertices; they must add to 180.
+ */
+function triangleFig(angles, label, { width = 150 } = {}) {
+  const [a, b] = angles; const rad = (d) => (d * Math.PI) / 180; const f1 = (v) => v.toFixed(1);
+  // bottom-left at the origin, bottom-right at (1, 0); the top where the two base angles' rays meet
+  const cx0 = Math.tan(rad(b)) / (Math.tan(rad(a)) + Math.tan(rad(b))); const raw = [[0, 0], [1, 0], a === 90 ? [0, Math.tan(rad(b))] : b === 90 ? [1, Math.tan(rad(a))] : [cx0, cx0 * Math.tan(rad(a))]];
+  const xs = raw.map((v) => v[0]); const ys = raw.map((v) => v[1]); const W = 170; const H = 132; const pad = 20;
+  const k = Math.min((W - 2 * pad) / (Math.max(...xs) - Math.min(...xs)), (H - 2 * pad) / (Math.max(...ys) - Math.min(...ys)));
+  const ox = (W - k * (Math.max(...xs) + Math.min(...xs))) / 2; const P = raw.map(([x, y]) => [ox + k * x, H - pad - k * y]);
+  const unit = (u, v) => { const d = Math.hypot(v[0] - u[0], v[1] - u[1]); return [(v[0] - u[0]) / d, (v[1] - u[1]) / d]; };
+  let g = `<polygon points="${P.map((v) => `${f1(v[0])},${f1(v[1])}`).join(' ')}" fill="${PIC.line}" fill-opacity="0.08" stroke="${PIC.ink}" stroke-width="2.2" stroke-linejoin="round"/>`;
+  angles.forEach((deg, i) => {
+    const v = P[i]; const u1 = unit(v, P[(i + 1) % 3]); const u2 = unit(v, P[(i + 2) % 3]); const bis = unit([0, 0], [u1[0] + u2[0], u1[1] + u2[1]]);
+    if (deg === 90) { const s = 9; g += `<polyline points="${f1(v[0] + s * u1[0])},${f1(v[1] + s * u1[1])} ${f1(v[0] + s * (u1[0] + u2[0]))},${f1(v[1] + s * (u1[1] + u2[1]))} ${f1(v[0] + s * u2[0])},${f1(v[1] + s * u2[1])}" fill="none" stroke="${PIC.ink}" stroke-width="1.4"/>`; }
+    const r = deg <= 30 ? 42 : deg <= 45 ? 32 : deg === 90 ? 26 : 22; // a narrow corner has no room near its point: the number sits further in
+    g += `<text x="${f1(v[0] + r * bis[0])}" y="${f1(v[1] + r * bis[1] + 4)}" font-size="10.5" text-anchor="middle" fill="${PIC.ink}">${deg}°</text>`;
+  });
+  // congruent sides lie across from congruent angles: one tick on each side whose opposite angle is repeated
+  angles.forEach((deg, i) => {
+    if (angles.filter((d) => d === deg).length < 2) return;
+    const p = P[(i + 1) % 3]; const q = P[(i + 2) % 3]; const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; const u = unit(p, q); const n = [-u[1], u[0]];
+    g += `<line x1="${f1(m[0] - 5 * n[0])}" y1="${f1(m[1] - 5 * n[1])}" x2="${f1(m[0] + 5 * n[0])}" y2="${f1(m[1] + 5 * n[1])}" stroke="${PIC.ink}" stroke-width="1.6"/>`;
+  });
+  return picture(W, H, width, label, g, ' sq');
+}
+
+/**
+ * Two parallel lines cut by a transversal, with the angles in `marked` shaded. Angles are numbered the
+ * way the book does: 1 2 / 3 4 around the upper crossing (upper-left, upper-right, lower-left,
+ * lower-right) and 5 6 / 7 8 around the lower one.
+ */
+function transversalFig(marked, label, { width = 150 } = {}) {
+  const W = 170; const H = 140; const f1 = (v) => v.toFixed(1); const top = [102, 44]; const bot = [72, 98]; // the two crossings
+  const d = [(top[0] - bot[0]) / Math.hypot(top[0] - bot[0], top[1] - bot[1]), (top[1] - bot[1]) / Math.hypot(top[0] - bot[0], top[1] - bot[1])]; // up the transversal
+  const ext = (p, t) => [p[0] + t * d[0], p[1] + t * d[1]]; const a = ext(top, 38); const z = ext(bot, -36);
+  let g = '';
+  for (const n of marked) {
+    const P = n <= 4 ? top : bot; const pos = (n - 1) % 4; const left = pos % 2 === 0; const up = pos < 2;
+    const r1 = Math.atan2(0, left ? -1 : 1); const r2 = Math.atan2(up ? d[1] : -d[1], up ? d[0] : -d[0]);
+    let sweep = r2 - r1; while (sweep > Math.PI) sweep -= 2 * Math.PI; while (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const fan = [P]; for (let i = 0; i <= 10; i++) { const t = r1 + (sweep * i) / 10; fan.push([P[0] + 19 * Math.cos(t), P[1] + 19 * Math.sin(t)]); }
+    g += `<polygon points="${fan.map((v) => `${f1(v[0])},${f1(v[1])}`).join(' ')}" fill="#e0a52b" fill-opacity="0.85"/>`;
+  }
+  g += `<line x1="14" y1="${top[1]}" x2="${W - 14}" y2="${top[1]}" stroke="${PIC.ink}" stroke-width="2.2"/><line x1="14" y1="${bot[1]}" x2="${W - 14}" y2="${bot[1]}" stroke="${PIC.ink}" stroke-width="2.2"/>`;
+  g += `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(z[0])}" y2="${f1(z[1])}" stroke="${PIC.ink}" stroke-width="2.2"/>`;
+  return picture(W, H, width, label, g, ' sq');
 }
 
 /**
@@ -235,4 +322,4 @@ function weighted(bank, weights) {
   return { ...bank, makePlay, weights };
 }
 
-module.exports = { adopt, weighted, lineGraph, numberLine, M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };
+module.exports = { adopt, weighted, lineGraph, numberLine, gridPic, curveGraph, shapeGraph, triangleFig, transversalFig, M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };
