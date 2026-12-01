@@ -191,8 +191,20 @@ function pick(key, candidates, { signed = false, proper = false } = {}) {
     if (proper && Math.abs(c.n) >= c.d) continue;
     usable.push(c);
   }
-  const ordered = isWhole(key) ? usable : usable.filter(c => !isWhole(c)).concat(usable.filter(isWhole));
-  return ordered.slice(0, 3);
+  if (!isWhole(key)) return usable.filter(c => !isWhole(c)).concat(usable.filter(isWhole)).slice(0, 3);
+  // A whole-number key (2/3 + 1/3 = 1) must not be the only whole number on
+  // the card either — the same give-away, mirrored. One wrong answer is a
+  // whole number: a real error if one is among the candidates, else a neighbour.
+  const neighbours = [frac(key.n + 1, 1), key.n > 1 ? frac(key.n - 1, 1) : null, frac(key.n + 2, 1)]
+    .filter(c => c && !same(c, key));
+  const whole = usable.find(isWhole) || neighbours[0];
+  const rest = usable.filter(c => !isWhole(c)).slice(0, 2);
+  const out = [...rest, whole];
+  for (const c of [...usable, ...neighbours]) {
+    if (out.length >= 3) break;
+    if (!out.some(o => same(o, c))) out.push(c);
+  }
+  return out.slice(0, 3);
 }
 
 /** Three distractors (strings, lowest terms) for a parsed prompt, or null. */

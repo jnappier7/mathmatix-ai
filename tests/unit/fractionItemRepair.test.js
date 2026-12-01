@@ -13,7 +13,7 @@
 
 const F = require('../../utils/fractionDistractors');
 const { assessOptions } = require('../../utils/distractorQuality');
-const { planRepair, givesItselfAway, TAG_WHOLE, TAG_DUP } = require('../../scripts/repairFractionItems');
+const { planRepair, givesItselfAway, wholeKeyAlone, TAG_WHOLE, TAG_DUP } = require('../../scripts/repairFractionItems');
 const gen = require('../../scripts/generate-fraction-problems');
 
 const mc = (id, skillId, prompt, value, texts, extra = {}) => ({
@@ -93,6 +93,19 @@ describe('wrong answers are procedural errors, not neighbours of the numerator',
     }
   });
 
+  test('a whole-number key is never the only whole number either', () => {
+    for (const prompt of ['Add: 2/3 + 1/3', 'Multiply: 3/5 × 5/3', 'Divide: 4/5 ÷ 1/5', 'Divide: 8/9 ÷ 1/9']) {
+      const parsed = F.parseArithmetic(prompt);
+      const key = F.evaluate(parsed);
+      expect(key.d).toBe(1);
+      const d = F.arithmeticDistractors(parsed);
+      expect(d).toHaveLength(3);
+      expect(d.some(t => /^\d+$/.test(t))).toBe(true);
+      expect(d.some(t => t.includes('/'))).toBe(true);
+      expect(new Set([String(key.n), ...d].map(value)).size).toBe(4);
+    }
+  });
+
   test('a slope offers the sign and reciprocal errors', () => {
     expect(F.keyDistractors('-3/5', { signed: true }).sort()).toEqual(['-5/3', '3/5', '5/3']);
     expect(F.keyDistractors('3/2', { signed: true })).toEqual(expect.arrayContaining(['-3/2', '2/3']));
@@ -158,6 +171,16 @@ describe('planRepair', () => {
     expect(planRepair([p]).retire).toEqual([{ p, tag: TAG_WHOLE }]);
   });
 
+  test('a whole-number key whose option was written "1/1" gets an option the app can resolve', () => {
+    const p = mc('c2', 'multiply-fractions', 'Multiply: 3/5 × 5/3', '1', ['2', '1/1', '0', '3']);
+    delete p.correctOption;
+    const { set } = planRepair([p]).updates[0];
+    expect(texts(set)[['A', 'B', 'C', 'D'].indexOf(set.correctOption)]).toBe('1');
+    expect(texts(set)).not.toContain('1/1');
+    expect(texts(set)).not.toContain('0');
+    expect(wholeKeyAlone({ ...p, ...set })).toBe(false);
+  });
+
   test('a key that does not match the arithmetic is reported, never "fixed"', () => {
     const p = mc('d1', 'subtract-fractions', 'Subtract: 4/5 - 1/5', '5', ['5', '3/5', '4', '6']);
     const plan = planRepair([p]);
@@ -167,6 +190,11 @@ describe('planRepair', () => {
 
   test('a letter-keyed item is not rewritten', () => {
     const p = mc('e1', 'adding-fractions-different-denominators', 'Add: 1/4 + 2/8', 'B', ['3/12', '1/2', '3/8', '2/6'], { correctOption: 'B' });
+    expect(planRepair([p])).toEqual({ updates: [], retire: [], failed: [] });
+  });
+
+  test('an authored item with a whole-number key among fractions is not second-guessed', () => {
+    const p = mc('f0', 'act-function-composition', 'If f(x) = (5x - 9)/2, what is the value of f⁻¹(-12)?', '-3', ['-3', '-69/2', '-15/2', '33/5']);
     expect(planRepair([p])).toEqual({ updates: [], retire: [], failed: [] });
   });
 

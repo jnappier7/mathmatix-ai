@@ -85,6 +85,18 @@ function staleLetter(p) {
   return k >= 0 && !!label && LABELS.indexOf(label) !== k;
 }
 
+/**
+ * No option the app can resolve holds the key: a whole-number answer whose
+ * option was written "1/1" or "4/1" with no correctOption. The card cannot be
+ * graded as multiple choice at all, so no game or quiz will deal it.
+ */
+function keyUnresolved(p) {
+  if (!hasOptions(p)) return false;
+  const label = keyLabelOf(p);
+  const value = String(p.answer && typeof p.answer === 'object' ? p.answer.value ?? '' : '').trim();
+  return !label || optionTexts(p)[LABELS.indexOf(label)] !== value;
+}
+
 /** The key is a fraction and no wrong answer is — it stands out by its form alone. */
 function givesItselfAway(p) {
   if (!hasOptions(p)) return false;
@@ -94,6 +106,20 @@ function givesItselfAway(p) {
   const key = F.parseValue(texts[k]);
   if (!key || key.d === 1) return false;
   return texts.every((t, i) => i === k || /^-?\d+$/.test(t));
+}
+
+/**
+ * The mirror image: a whole-number key (2/3 + 1/3 = 1) and every wrong answer
+ * a fraction. Only judged on bare arithmetic, where we wrote the choices —
+ * an authored item may mean it.
+ */
+function wholeKeyAlone(p) {
+  if (!hasOptions(p)) return false;
+  const texts = optionTexts(p);
+  const k = keyIndex(p);
+  const key = k < 0 ? null : F.parseValue(texts[k]);
+  if (!key || key.d !== 1) return false;
+  return texts.every((t, i) => { const o = F.parseValue(t); return i === k || (!!o && o.d !== 1); });
 }
 
 function buildOptions(p, keyText, distractors) {
@@ -111,7 +137,7 @@ function verify(p, set) {
   const label = keyLabelOf(after);
   const texts = optionTexts(after);
   if (!label || texts[LABELS.indexOf(label)] !== String(after.answer.value)) return 'key does not resolve to its option';
-  if (givesItselfAway(after)) return 'still gives itself away';
+  if (givesItselfAway(after) || wholeKeyAlone(after)) return 'still gives itself away';
   return null;
 }
 
@@ -164,7 +190,7 @@ function planRepair(docs) {
         const extra = [String(value).trim(), keyText, F.mixedNumber(keyText)].filter(Boolean);
         set['answer.equivalents'] = [...new Set([...old, ...extra])];
       }
-      const badChoices = givesItselfAway(p) || staleLetter(p) || !assessOptions(p).ok;
+      const badChoices = givesItselfAway(p) || wholeKeyAlone(p) || staleLetter(p) || keyUnresolved(p) || !assessOptions(p).ok;
       if (hasOptions(p) && (why.length || badChoices)) {
         const d = F.arithmeticDistractors(now);
         if (!d) { failed.push({ p, error: 'fewer than 3 distinct distractors' }); continue; }
@@ -271,7 +297,7 @@ async function main() {
   }
 }
 
-module.exports = { planRepair, givesItselfAway, staleLetter, BACKUP, TAG_WHOLE, TAG_DUP };
+module.exports = { planRepair, givesItselfAway, wholeKeyAlone, staleLetter, BACKUP, TAG_WHOLE, TAG_DUP };
 
 if (require.main === module) {
   main().catch((err) => { console.error(err); process.exit(1); });
