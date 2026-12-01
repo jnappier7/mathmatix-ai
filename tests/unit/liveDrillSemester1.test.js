@@ -13,7 +13,8 @@ const A1 = require('../../utils/liveDrill/review/alg1Sem1');
 const GEO = require('../../utils/liveDrill/review/hgeoSem1');
 const A2 = require('../../utils/liveDrill/review/alg2Sem1');
 
-const plain = (h) => String(h).replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<sup>/g, '^').replace(/<\/sup>/g, '').replace(/<br>/g, ' ; ').replace(/<[^>]*>/g, '')
+// a picture CHOICE (svg.pic) reads as its aria-label; a figure on the card is dropped
+const plain = (h) => String(h).replace(/<svg class="pic[^"]*"[^>]*aria-label="([^"]*)"[\s\S]*?<\/svg>/g, '[$1]').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<sup>/g, '^').replace(/<\/sup>/g, '').replace(/<br>/g, ' ; ').replace(/<[^>]*>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/−/g, '-').replace(/\s+/g, ' ').trim();
 function deal(bank, id, n = 150) {
   let s = 2468 + id.length * 7919;
@@ -229,13 +230,8 @@ describe('Algebra 1 Semester 1 — the practice exam\'s own forms, re-solved fro
       const rate = (y2 - y1) / (x2 - x1); expect(y2 + rate * (x3 - x2)).toBe(Number(p.answer)); expect(Number(p.answer)).toBeGreaterThan(0);
     }
   });
-  test('inequalities: solve then graph, the shaded half-plane, which pair is a solution', () => {
-    const cmp = { '<': (a, b) => a < b, '≤': (a, b) => a <= b, '>': (a, b) => a > b, '≥': (a, b) => a >= b };
-    for (const p of deal(A1, 'solveThenGraph')) {
-      const m = promptOf(p).match(/^(-\d+)\(x ([+-]) (\d+)\) (<|≤|>|≥) (-?\d+)$/); const g = keyText(p).match(/^(CLOSED|OPEN) circle at (-?\d+), shaded (LEFT|RIGHT)$/);
-      const shaded = (x) => (x === +g[2] ? g[1] === 'CLOSED' : g[3] === 'LEFT' ? x < +g[2] : x > +g[2]);
-      for (let x = -20; x <= 20; x += 0.5) expect(shaded(x)).toBe(cmp[m[4]](+m[1] * (x + (m[2] === '-' ? -1 : 1) * +m[3]), +m[5]));
-    }
+  const cmp = { '<': (a, b) => a < b, '≤': (a, b) => a <= b, '>': (a, b) => a > b, '≥': (a, b) => a >= b };
+  test('inequalities: the shaded half-plane, which pair is a solution', () => {
     for (const p of deal(A1, 'inequalityFromGraph')) {
       const dots = [...p.card.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((d) => [(+d[1] - 144) / 24, (144 - +d[2]) / 24]); const slope = (dots[1][1] - dots[0][1]) / (dots[1][0] - dots[0][0]); const b = dots[0][1]; expect(dots[0][0]).toBe(0);
       const poly = p.card.match(/<polygon points="([^"]+)"/)[1].split(' ').map((s) => s.split(',').map(Number)).map(([x, y]) => [(x - 144) / 24, (144 - y) / 24]);
@@ -248,6 +244,45 @@ describe('Algebra 1 Semester 1 — the practice exam\'s own forms, re-solved fro
     for (const p of deal(A1, 'whichPairSolves')) {
       const m = promptOf(p).match(/^y (<|≤|>|≥) (.+)$/); const [a, b] = linOf(m[2]); const ok = (s) => { const [x, y] = nums(s); return cmp[m[1]](y, a * x + b); };
       expect(ok(keyText(p))).toBe(true); for (const w of wrongs(p)) expect(ok(w)).toBe(false);
+    }
+  });
+  // ---- "which graph shows it": the choices are PICTURES, so the key is checked by reading the drawing
+  // itself (where the dots and rays actually are), never its aria-label, which is the bank's own claim.
+  const keyPic = (p) => p.choices.find((c) => c.k === p.answer).html; const wrongPics = (p) => p.choices.filter((c) => c.k !== p.answer).map((c) => c.html);
+  /** kit.lineGraph: R = 6, 14 px a unit → the two marked points, as grid coordinates */
+  const drawnLine = (svg) => [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((d) => [+d[1] / 14 - 6, 6 - +d[2] / 14]);
+  /** kit.numberLine: −7 … 7 across 276 px from x = 12 → [{ at, closed, dir }] from the circles and the arrowheads */
+  const drawnRays = (svg) => {
+    const dots = [...svg.matchAll(/<circle cx="([\d.]+)"[^>]*fill="(#[0-9a-f]+)"/g)].map((d) => ({ at: Math.round(((+d[1] - 12) / 276) * 14 - 7), closed: d[2] === '#1f5fae' }));
+    const tips = [...svg.matchAll(/<polygon points="([\d.]+),/g)].map((t) => (+t[1] < 150 ? 'left' : 'right'));
+    expect(tips.length).toBe(dots.length); return dots.map((d, i) => ({ ...d, dir: tips[i] }));
+  };
+  const onRays = (rays, x) => rays.some((r) => (x === r.at ? r.closed : r.dir === 'left' ? x < r.at : x > r.at));
+  const pictureChoices = (p) => { expect(p.choices.length).toBe(4); for (const c of p.choices) { expect(c.html).toMatch(/^<svg class="pic[^"]*"[^>]*role="img" aria-label="[^"]+"/); expect(c.html).not.toMatch(/<defs|<marker|\bid="/); expect(c.html).toContain('fill="#fbfbf7"'); } expect(new Set(p.choices.map((c) => c.html)).size).toBe(4); expect(p.tell).not.toContain('<svg'); expect(p.revealCard).toContain('<svg class="pic'); };
+  test('which graph shows the line (Q23): only the key\'s drawing is the printed line', () => {
+    for (const p of deal(A1, 'whichGraphLine')) {
+      pictureChoices(p);
+      const rhs = promptOf(p).replace(/\(each grid.*$/, '').replace(/\s/g, '').match(/^y=(-)?(?:\((\d+)\/(\d+)\)|(\d*))x([+-]\d+)$/); const m = (rhs[1] ? -1 : 1) * (rhs[2] ? +rhs[2] / +rhs[3] : rhs[4] === '' ? 1 : +rhs[4]); const b = +rhs[5];
+      const is = (svg) => { const pts = drawnLine(svg); expect(pts.length).toBe(2); for (const v of pts) expect(Math.max(Math.abs(v[0]), Math.abs(v[1]))).toBeLessThanOrEqual(6); return pts.every(([x, y]) => Math.abs(y - (m * x + b)) < 1e-9); };
+      expect(is(keyPic(p))).toBe(true); for (const w of wrongPics(p)) expect(is(w)).toBe(false);
+      // …and the stroke goes through the same two points as the dots
+      const ln = keyPic(p).match(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)" stroke="#1f5fae"/).slice(1).map(Number); const g = (x, y) => [x / 14 - 6, 6 - y / 14];
+      for (const [x, y] of [g(ln[0], ln[1]), g(ln[2], ln[3])]) expect(Math.abs(y - (m * x + b))).toBeLessThan(0.02);
+    }
+  });
+  test('which graph shows the solution (Q43, Q46): only the key\'s drawing shades the solution set', () => {
+    for (const p of deal(A1, 'solveThenGraph')) {
+      pictureChoices(p);
+      const m = promptOf(p).match(/^(-\d+)\(x ([+-]) (\d+)\) (<|≤|>|≥) (-?\d+)$/); const solves = (x) => cmp[m[4]](+m[1] * (x + (m[2] === '-' ? -1 : 1) * +m[3]), +m[5]);
+      const fits = (svg) => { const rays = drawnRays(svg); expect(rays.length).toBe(1); expect(Math.abs(rays[0].at)).toBeLessThanOrEqual(6); for (let x = -9; x <= 9; x += 0.5) if (onRays(rays, x) !== solves(x)) return false; return true; };
+      expect(fits(keyPic(p))).toBe(true); for (const w of wrongPics(p)) expect(fits(w)).toBe(false);
+    }
+    for (const p of deal(A1, 'whichGraphCompound')) {
+      pictureChoices(p);
+      const parts = promptOf(p).split(/\s+or\s+/).map((s) => s.replace(/\u00a0|&nbsp;/g, '').trim().match(/^(.+) (<|≤|>|≥) (-?\d+)$/)); expect(parts.length).toBe(2);
+      const solves = (x) => parts.some((q) => { const [a, b] = linOf(q[1]); return cmp[q[2]](a * x + b, +q[3]); });
+      const fits = (svg) => { const rays = drawnRays(svg); expect(rays.length).toBe(2); for (const r of rays) expect(Math.abs(r.at)).toBeLessThanOrEqual(6); for (let x = -9; x <= 9; x += 0.5) if (onRays(rays, x) !== solves(x)) return false; return true; };
+      expect(fits(keyPic(p))).toBe(true); for (const w of wrongPics(p)) expect(fits(w)).toBe(false);
     }
   });
   test('Whole Exam is weighted by the practice exam: 5, 8, 6, 7, 13, 11 questions of 50', () => {

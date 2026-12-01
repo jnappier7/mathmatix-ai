@@ -116,7 +116,8 @@ function finish(t, book, books, rand) {
   answerHtml = t.choices[t.answer];
   card = t.proof ? proof(t.ask, t.prompt, t.proof.rows, t.proof.at, t.fig) : posed(t.ask, t.prompt, t.fig);
   revealCard = t.proof ? proof(t.ask, t.prompt, t.proof.rows, t.proof.at, t.fig, answerHtml) : posed(t.ask, t.prompt, t.fig, answerHtml);
-  return { ...base, card, choices, answer, answerHtml, tell: `<b>${answerHtml}</b> &mdash; ${t.tell}`, revealCard };
+  // picture choices: the tell leads with the answer in WORDS (`say`); the picture itself is still the reveal
+  return { ...base, card, choices, answer, answerHtml, tell: `<b>${t.say != null ? t.say : answerHtml}</b> &mdash; ${t.tell}`, revealCard };
 }
 
 /**
@@ -139,6 +140,67 @@ function makeBank(BOOKS, TEMPLATES) {
     return finish({ id, ...t }, tpl.book, BOOKS, rand);
   }
   return { BOOKS, TEMPLATES, makePlay };
+}
+
+// ---------------------------------------------------------------- pictures as choices
+
+/**
+ * "Which graph shows it?" — a choice may be a picture. A choice's html is dropped as-is into the
+ * answer button, the reveal, the review list and the projector's tally, all of which sit on the
+ * dark board; so a picture choice is a SELF-CONTAINED svg: its own white ground, its own size
+ * (`width` + max-width, so it shrinks inside a narrow button), no <marker>/<defs> ids (a page shows
+ * the same picture several times, and a hidden first copy would take the ids with it), and an
+ * aria-label that says what is drawn — the words a screen reader, the tests and the play-by-play
+ * get instead. A template with picture choices also returns `say`: the right answer in words, which
+ * leads the tell where the picture itself would not read.
+ */
+const PIC = { ink: '#14212a', grid: '#d7dee3', line: '#1f5fae' };
+// `sq`: a square picture — four of them stay two-up on a phone (live-drill.css), where four stacked would push
+// the last choice off the screen. The font is set here: the answer button's display face has a slashed zero.
+const picture = (w, h, width, label, inner, cls = '') => `<svg class="pic${cls}" viewBox="0 0 ${w} ${h}" width="${width}" style="display:block;max-width:100%;height:auto" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="${esc(label)}"><rect width="${w}" height="${h}" rx="6" fill="#fbfbf7"/>${inner}</svg>`;
+
+/** The line through (0, b) with slope p/q (q > 0) on a small grid, one square a unit, two lattice points marked. */
+function lineGraph(p, q, b, { R = 6, u = 14, width = 150 } = {}) {
+  const W = 2 * R * u; const X = (x) => (x + R) * u; const Y = (y) => (R - y) * u; const m = p / q; const f1 = (v) => v.toFixed(1);
+  let g = '';
+  for (let i = -R; i <= R; i++) g += `<line x1="${X(i)}" y1="0" x2="${X(i)}" y2="${W}" stroke="${PIC.grid}" stroke-width="1"/><line x1="0" y1="${Y(i)}" x2="${W}" y2="${Y(i)}" stroke="${PIC.grid}" stroke-width="1"/>`;
+  g += `<line x1="0" y1="${Y(0)}" x2="${W}" y2="${Y(0)}" stroke="${PIC.ink}" stroke-width="1.6"/><line x1="${X(0)}" y1="0" x2="${X(0)}" y2="${W}" stroke="${PIC.ink}" stroke-width="1.6"/>`;
+  g += `<text x="${W - 4}" y="${Y(0) - 4}" font-size="11" font-style="italic" text-anchor="end" fill="${PIC.ink}">x</text><text x="${X(0) + 5}" y="11" font-size="11" font-style="italic" fill="${PIC.ink}">y</text>`;
+  const ends = [-R, R].map((x) => { const y = m * x + b; if (Math.abs(y) <= R) return [x, y]; const yy = y > R ? R : -R; return [(yy - b) / m, yy]; });
+  g += `<line x1="${f1(X(ends[0][0]))}" y1="${f1(Y(ends[0][1]))}" x2="${f1(X(ends[1][0]))}" y2="${f1(Y(ends[1][1]))}" stroke="${PIC.line}" stroke-width="2.6" stroke-linecap="round"/>`;
+  g += `<circle cx="${X(0)}" cy="${Y(b)}" r="3.6" fill="${PIC.line}"/><circle cx="${X(q)}" cy="${Y(b + p)}" r="3.6" fill="${PIC.line}"/>`;
+  return picture(W, W, width, `a line through (0, ${num(b)}) and (${num(q)}, ${num(b + p)})`, g, ' sq');
+}
+
+/**
+ * A number line from −7 to 7 with rays and/or one segment on it. `marks`: [{ at, closed, dir }] with
+ * dir 'left' | 'right' (a ray), or a single { from, to, closedFrom, closedTo } (the strip between).
+ */
+function numberLine(marks, { lo = -7, hi = 7, width = 250 } = {}) {
+  const W = 300; const H = 56; const y = 19; const X = (v) => 12 + ((v - lo) / (hi - lo)) * (W - 24);
+  // An answer button is narrow, and thirteen numbers under a 150-px line are unreadable: every unit gets a
+  // tick, but only the marked values (and 0, where there is room) get a number — large. (Every choice marks the same values, so the
+  // numbers give nothing away.)
+  const marked = marks.flatMap((k) => (k.from != null ? [k.from, k.to] : [k.at]));
+  const named = new Set(marked.some((v) => Math.abs(v) === 1) ? marked : [0, ...marked]); // a 0 beside a −1 or a 1 would run into it
+  let g = `<line x1="4" y1="${y}" x2="${W - 4}" y2="${y}" stroke="${PIC.ink}" stroke-width="1.4"/>`;
+  for (let v = lo + 1; v < hi; v++) g += `<line x1="${X(v)}" y1="${y - 5}" x2="${X(v)}" y2="${y + 5}" stroke="${PIC.ink}" stroke-width="1.2"/>${named.has(v) ? `<text x="${X(v)}" y="${y + 27}" font-size="19" font-weight="${v === 0 ? 400 : 700}" text-anchor="middle" fill="${PIC.ink}">${num(v)}</text>` : ''}`;
+  const dot = (at, closed) => `<circle cx="${X(at)}" cy="${y}" r="6.5" fill="${closed ? PIC.line : '#fbfbf7'}" stroke="${PIC.line}" stroke-width="2.6"/>`;
+  const said = [];
+  let dots = '';
+  for (const k of marks) {
+    if (k.from != null) {
+      g += `<line x1="${X(k.from)}" y1="${y}" x2="${X(k.to)}" y2="${y}" stroke="${PIC.line}" stroke-width="4.5"/>`;
+      dots += dot(k.from, k.closedFrom) + dot(k.to, k.closedTo);
+      said.push(`${k.closedFrom ? 'closed' : 'open'} circle at ${num(k.from)} and ${k.closedTo ? 'closed' : 'open'} circle at ${num(k.to)}, shaded between`);
+    } else {
+      const end = k.dir === 'left' ? 9 : W - 9; const tip = k.dir === 'left' ? 2 : W - 2;
+      g += `<line x1="${X(k.at)}" y1="${y}" x2="${end}" y2="${y}" stroke="${PIC.line}" stroke-width="5"/><polygon points="${tip},${y} ${end},${y - 7} ${end},${y + 7}" fill="${PIC.line}"/>`;
+      dots += dot(k.at, k.closed);
+      said.push(`${k.closed ? 'closed' : 'open'} circle at ${num(k.at)}, shaded ${k.dir}`);
+    }
+  }
+  return picture(W, H, width, said.join('; '), g + dots);
 }
 
 /**
@@ -173,4 +235,4 @@ function weighted(bank, weights) {
   return { ...bank, makePlay, weights };
 }
 
-module.exports = { adopt, weighted, M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };
+module.exports = { adopt, weighted, lineGraph, numberLine, M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };
