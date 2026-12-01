@@ -47,6 +47,25 @@ const SKILLS = [
   ['pythagorean-theorem', 'Pythagorean Theorem'],
   ['exponent-rules', 'Exponent Rules'],
   ['factoring-trinomials', 'Factoring Trinomials'],
+  ['function-notation', 'Function Notation'],
+  ['parent-functions', 'Parent Functions'],
+  ['function-transformations', 'Function Transformations'], // no items: must NOT be offered for a pack
+];
+
+// A small item bank, so Class Practice Packs has something real to print and
+// the topic search (utils/packTopicResolver.js) has skills WITH items to offer.
+const PROBLEMS = [
+  ['function-notation', 'If $f(x) = 3x - 4$, find $f(5)$.', '11'],
+  ['function-notation', 'If $g(x) = x^2 + 1$, find $g(-3)$.', '10'],
+  ['function-notation', 'If $h(x) = 2x + 7$, find $x$ when $h(x) = 15$.', '4'],
+  ['function-notation', 'If $f(x) = 10 - 2x$, find $f(0)$.', '10'],
+  ['parent-functions', 'Name the parent function of $y = (x - 2)^2 + 5$.', 'y = x^2'],
+  ['parent-functions', 'Name the parent function of $y = 3|x| - 1$.', 'y = |x|'],
+  ['parent-functions', 'What is the vertex of the parent function $y = x^2$?', '(0, 0)'],
+  ['fraction-operations', 'Add: $\\frac{1}{6} + \\frac{3}{7}$', '25/42'],
+  ['fraction-operations', 'Multiply: $\\frac{5}{3} \\times \\frac{4}{5}$', '4/3'],
+  ['slope-from-two-points', 'Find the slope through $(1, 2)$ and $(4, 11)$.', '3'],
+  ['slope-from-two-points', 'Find the slope through $(-2, 5)$ and $(2, -3)$.', '-2'],
 ];
 
 const FIRST = ['Ava', 'Liam', 'Maya', 'Noah', 'Zoe', 'Ethan', 'Ivy', 'Lucas', 'Nora', 'Mateo', 'Aria', 'Kai', 'Leah', 'Omar', 'Ruby', 'Theo',
@@ -112,6 +131,11 @@ async function seed(now = Date.now()) {
   const Skill = require('../models/skill');
 
   await Skill.collection.insertMany(SKILLS.map(([skillId, displayName]) => ({ skillId, displayName, category: 'linear-equations', course: skillId.startsWith('integer') || skillId.startsWith('fraction') || skillId.startsWith('percent') ? 'Grade 7-8 Math' : 'Algebra 1', isActive: true })));
+
+  await require('../models/problem').collection.insertMany(PROBLEMS.map(([skillId, prompt, value], i) => ({
+    problemId: `sandbox-${i + 1}`, skillId, prompt, answer: { value, equivalents: [] }, answerType: 'constructed-response',
+    difficulty: 3, gradeBand: '8-12', isActive: true,
+  })));
 
   const mkTeacher = (email, firstName, lastName) => User.create({
     username: email.split('@')[0].replace(/\W/g, ''), email, firstName, lastName,
