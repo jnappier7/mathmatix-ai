@@ -13,6 +13,7 @@ const { computeRiskScore, getInterventionTier, generateRecommendation } = requir
 
 const ScreenerSession = require('../models/screenerSession');
 const EnrollmentCode = require('../models/enrollmentCode');
+const { applyClassDetails, classLook } = require('../utils/classDetails');
 const Skill = require('../models/skill');
 const { resolveSkillDisplayNames } = require('../utils/skillDisplayNames');
 const { summarizeLedger } = require('../utils/pipeline/boardLedger');
@@ -1143,7 +1144,7 @@ router.get('/classes', isTeacher, async (req, res) => {
     const teacherId = req.user._id;
 
     const codes = await EnrollmentCode.find({ teacherId })
-      .select('code className description gradeLevel mathCourse schoolYear period isActive archivedAt expiresAt maxUses useCount enrolledStudents createdAt')
+      .select('code className description gradeLevel mathCourse schoolYear period color image.updatedAt isActive archivedAt expiresAt maxUses useCount enrolledStudents createdAt')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -1173,6 +1174,7 @@ router.get('/classes', isTeacher, async (req, res) => {
       mathCourse: c.mathCourse,
       schoolYear: classSchoolYear(c),
       period: c.period || null,
+      ...classLook(c),
       isActive: c.isActive,
       archivedAt: c.archivedAt || null,
       expiresAt: c.expiresAt,
@@ -1303,18 +1305,19 @@ router.patch('/classes/:codeId', isTeacher, async (req, res) => {
   try {
     const cls = await EnrollmentCode.findOne({ _id: req.params.codeId, teacherId: req.user._id });
     if (!cls) return res.status(404).json({ message: 'Class not found.' });
-    const { archived, className, period } = req.body || {};
+    const { archived } = req.body || {};
     if (typeof archived === 'boolean') {
       cls.isActive = !archived;
       cls.archivedAt = archived ? new Date() : null;
     }
-    if (typeof className === 'string' && className.trim()) cls.className = className.trim().slice(0, 100);
-    if (typeof period === 'string') cls.period = period.trim().slice(0, 20) || undefined;
+    applyClassDetails(cls, req.body || {});
     await cls.save();
     res.json({
       success: true,
       class: {
         _id: cls._id, code: cls.code, className: cls.className, period: cls.period || null,
+        description: cls.description || null, gradeLevel: cls.gradeLevel || null, mathCourse: cls.mathCourse || null,
+        ...classLook(cls),
         isActive: cls.isActive, archivedAt: cls.archivedAt || null, studentCount: cls.enrolledStudents.length,
       },
     });

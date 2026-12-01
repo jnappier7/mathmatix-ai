@@ -99,8 +99,12 @@
       myTests.filter(function (t) { return t.status !== 'done'; }).length;
 
     var h = '<section class="mc-class">';
-    h += '<header><h3>' + esc(c.className) + '</h3><p class="mc-muted">' + esc(c.teacherName) +
-      (c.period ? ' · ' + esc(c.period) : '') + (c.mathCourse && c.mathCourse !== c.className ? ' · ' + esc(c.mathCourse) : '') + '</p></header>';
+    // The teacher's look for the class: its picture if it has one, else its color.
+    var look = c.imageUrl
+      ? '<img class="mc-tile" src="' + esc(c.imageUrl) + '" alt="">'
+      : (/^#[0-9a-f]{6}$/i.test(c.color || '') ? '<span class="mc-tile" style="background:' + c.color + '"></span>' : '');
+    h += '<header' + (look ? ' class="mc-has-tile"' : '') + '>' + look + '<div><h3>' + esc(c.className) + '</h3><p class="mc-muted">' + esc(c.teacherName) +
+      (c.period ? ' · ' + esc(c.period) : '') + (c.mathCourse && c.mathCourse !== c.className ? ' · ' + esc(c.mathCourse) : '') + '</p></div></header>';
 
     // Live now
     h += '<div class="mc-row' + (live.length ? ' live' : '') + '"><span class="mc-k">Live now</span><div class="mc-v">';

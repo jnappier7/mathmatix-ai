@@ -111,7 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="class-list-item" data-class-id="${c._id}"
                      style="padding: 12px; cursor: pointer; border-bottom: 1px solid #f0f0f0; transition: background 0.2s;">
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                        <div style="font-weight: 500; color: #333;">${escapeHtml(c.className || 'Unnamed Class')}${tag(c)}</div>
+                        <div style="display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; color: #333;">${window.MMClassEditor.tile(c, 28)}<span>${escapeHtml(c.className || 'Unnamed Class')}${tag(c)}</span></div>
                         <div style="display: flex; gap: 4px;">${btn('edit', 'Edit', '#2563eb', c._id)}${c.isActive === false ? btn('restore', 'Restore', '#2563eb', c._id) : btn('archive', 'Archive', '#6b7280', c._id)}${btn('delete', 'Delete', '#b91c1c', c._id)}</div>
                     </div>
                     <div style="font-size: 0.85em; color: #999; margin-top: 4px;">
@@ -185,50 +185,43 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Edit a class's details in place (routes/admin.js PATCH /enrollment-codes/:id).
-    // The form replaces the row; Save and Cancel both repaint the list.
-    function openClassEditor(c) {
+    // Edit a class in place (shared form: js/class-editor.js → PATCH /enrollment-codes/:id).
+    // The form replaces the row; Save and Cancel both repaint the list. Admins also get the
+    // teacher picker, so a class can be handed to someone else.
+    let teacherOptions = null;
+    async function loadTeacherOptions() {
+        if (teacherOptions) return teacherOptions;
+        try {
+            const r = await fetch('/api/admin/users/lookup?role=teacher', { credentials: 'include' });
+            const d = r.ok ? await r.json() : {};
+            teacherOptions = (d.users || []).map(u => ({ _id: u._id, name: `${u.lastName || ''}, ${u.firstName || ''}`.replace(/^, |, $/g, '') + (u.email ? ` (${u.email})` : '') }));
+        } catch (_) {
+            teacherOptions = [];
+        }
+        return teacherOptions;
+    }
+
+    async function openClassEditor(c) {
+        const teachers = (await loadTeacherOptions()).slice();
+        // Keep the current owner selectable even if the lookup was capped short of them.
+        const owner = c.teacherId && c.teacherId._id ? c.teacherId : null;
+        if (owner && !teachers.some(t => t._id === owner._id)) {
+            teachers.unshift({ _id: owner._id, name: `${owner.lastName || ''}, ${owner.firstName || ''}` });
+        }
         const item = classListContainer.querySelector(`.class-list-item[data-class-id="${c._id}"]`);
         if (!item) return;
-        const field = (key, label, max, placeholder) => `
-            <label style="display: block; font-size: 0.8em; color: #555; margin-bottom: 6px;">${label}
-                <input type="text" data-field="${key}" maxlength="${max}" placeholder="${placeholder}" value="${escapeHtml(c[key] || '')}"
-                       style="display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 1.1em; color: #333; background: #fff;">
-            </label>`;
-        const form = document.createElement('form');
-        form.style.cssText = 'padding: 12px; border-bottom: 1px solid #f0f0f0; background: #f8fafc;';
-        form.innerHTML = `
-            ${field('className', 'Class name', 100, 'e.g., Pre-Algebra')}
-            ${field('period', 'Period', 20, 'e.g., 3 or Block A')}
-            ${field('gradeLevel', 'Grade level', 40, 'e.g., 7th Grade')}
-            ${field('mathCourse', 'Math course', 60, 'e.g., Pre-Algebra')}
-            ${field('description', 'Description', 200, 'Optional note')}
-            <p style="font-size: 0.75em; color: #777; margin: 0 0 8px;">Grade level and math course are defaults for students who join later; students already in the class are not changed.</p>
-            <div style="display: flex; gap: 6px;">
-                <button type="submit" class="btn btn-primary" style="padding: 4px 12px; font-size: 0.85em;">Save</button>
-                <button type="button" data-cancel class="btn btn-tertiary" style="padding: 4px 12px; font-size: 0.85em;">Cancel</button>
-            </div>`;
+        const form = window.MMClassEditor.open({
+            cls: c,
+            saveUrl: `/api/admin/enrollment-codes/${c._id}`,
+            teachers,
+            onCancel: loadClasses,
+            onSaved: (saved) => {
+                if (currentClassId === c._id && saved.className) selectedClassName.textContent = saved.className;
+                loadClasses();
+            },
+        });
         item.replaceWith(form);
         form.querySelector('[data-field="className"]').focus();
-        form.querySelector('[data-cancel]').addEventListener('click', loadClasses);
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const body = {};
-            form.querySelectorAll('[data-field]').forEach(i => { body[i.dataset.field] = i.value.trim(); });
-            if (!body.className) { alert('A class needs a name.'); return; }
-            const saveBtn = form.querySelector('button[type="submit"]');
-            saveBtn.disabled = true;
-            try {
-                const response = await csrfFetch(`/api/admin/enrollment-codes/${c._id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-                if (currentClassId === c._id) selectedClassName.textContent = body.className;
-                loadClasses();
-            } catch (err) {
-                saveBtn.disabled = false;
-                alert(err.message || 'Could not save the class.');
-            }
-        });
     }
 
     // Select a class

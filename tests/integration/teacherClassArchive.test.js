@@ -28,6 +28,7 @@ beforeAll(async () => {
   app.use((req, _res, next) => { req.user = currentUser; req.isAuthenticated = () => true; next(); });
   app.use('/api/teacher', require('../../routes/teacher'));
   app.use('/api/admin', require('../../routes/admin'));
+  app.use('/api/class-image', require('../../routes/classImage'));
 }, 60000);
 
 afterAll(async () => {
@@ -102,8 +103,86 @@ describe('teacher', () => {
   });
 });
 
+describe('teacher edits their own class', () => {
+  test('details and color ride the PATCH; a malformed color is ignored, an empty one clears', async () => {
+    const cls = await empty(8);
+    const r = await req().patch(`/api/teacher/classes/${cls._id}`)
+      .send({ className: 'Algebra 1', period: '2', gradeLevel: '8th Grade', mathCourse: 'Algebra 1', description: 'Room 4', color: '#1E88E5' });
+    expect(r.body.class).toMatchObject({ className: 'Algebra 1', period: '2', gradeLevel: '8th Grade', mathCourse: 'Algebra 1', description: 'Room 4', color: '#1e88e5', imageUrl: null });
+    await req().patch(`/api/teacher/classes/${cls._id}`).send({ color: 'red; background:url(x)' });
+    expect((await EnrollmentCode.findById(cls._id)).color).toBe('#1e88e5');
+    await req().patch(`/api/teacher/classes/${cls._id}`).send({ color: '' });
+    expect((await EnrollmentCode.findById(cls._id)).color).toBeUndefined();
+    // a teacher cannot hand their class to someone else — that is the admin's switch
+    await req().patch(`/api/teacher/classes/${cls._id}`).send({ teacherId: String(other._id) });
+    expect(String((await EnrollmentCode.findById(cls._id)).teacherId)).toBe(String(teacher._id));
+  });
+
+  test('class image: owner uploads, it is re-encoded, enrolled students can read it, strangers cannot', async () => {
+    const sharp = require('sharp');
+    const png = await sharp({ create: { width: 900, height: 300, channels: 3, background: '#cc0000' } }).png().toBuffer();
+    const cls = await full(9);
+
+    currentUser = other; // not the owner
+    expect((await req().post(`/api/class-image/${cls._id}`).attach('image', png, 'x.png')).status).toBe(404);
+    currentUser = teacher;
+    expect((await req().post(`/api/class-image/${cls._id}`).attach('image', Buffer.from('not an image'), 'x.png')).status).toBe(400);
+    const up = await req().post(`/api/class-image/${cls._id}`).attach('image', png, 'x.png');
+    expect(up.status).toBe(200);
+    expect(up.body.imageUrl).toMatch(new RegExp(`^/api/class-image/${cls._id}\\?v=\\d+$`));
+
+    // the class list carries the URL but never the bytes
+    const list = await req().get('/api/teacher/classes');
+    const row = list.body.classes.find((c) => c._id === String(cls._id));
+    expect(row.imageUrl).toBe(up.body.imageUrl);
+    expect(row.image).toBeUndefined();
+
+    currentUser = student; // enrolled
+    const got = await req().get(`/api/class-image/${cls._id}`);
+    expect(got.status).toBe(200);
+    expect(got.headers['content-type']).toMatch(/image\/webp/);
+    const meta = await sharp(got.body).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(['webp', 512, 512]);
+    currentUser = await mk(['student']); // not enrolled
+    expect((await req().get(`/api/class-image/${cls._id}`)).status).toBe(404);
+
+    // editing details afterwards must not drop the stored image
+    currentUser = teacher;
+    await req().patch(`/api/teacher/classes/${cls._id}`).send({ period: '6' });
+    currentUser = student;
+    expect((await req().get(`/api/class-image/${cls._id}`)).status).toBe(200);
+
+    currentUser = teacher;
+    expect((await req().delete(`/api/class-image/${cls._id}`)).body).toMatchObject({ success: true, imageUrl: null });
+    expect((await req().get(`/api/class-image/${cls._id}`)).status).toBe(404);
+  });
+});
+
 describe('admin', () => {
   beforeEach(() => { currentUser = admin; });
+
+  test('reassigning a class moves it and its students — except students still in another of the old teacher\'s classes', async () => {
+    const stays = await mk(['student'], { teacherId: teacher._id });
+    await User.updateOne({ _id: student._id }, { teacherId: teacher._id });
+    const cls = await EnrollmentCode.create({ code: `MOVE${n}`, teacherId: teacher._id, className: 'Moving', enrolledStudents: [{ studentId: student._id }, { studentId: stays._id }] });
+    await EnrollmentCode.create({ code: `KEEP${n}`, teacherId: teacher._id, className: 'Staying', enrolledStudents: [{ studentId: stays._id }] });
+
+    expect((await req().patch(`/api/admin/enrollment-codes/${cls._id}`).send({ teacherId: String(student._id) })).status).toBe(404); // not a teacher
+    expect((await req().patch(`/api/admin/enrollment-codes/${cls._id}`).send({ teacherId: 'nope' })).status).toBe(400);
+    expect(String((await EnrollmentCode.findById(cls._id)).teacherId)).toBe(String(teacher._id));
+
+    const r = await req().patch(`/api/admin/enrollment-codes/${cls._id}`).send({ teacherId: String(other._id) });
+    expect(r.status).toBe(200);
+    expect(r.body.movedStudents).toBe(1);
+    expect(String((await EnrollmentCode.findById(cls._id)).teacherId)).toBe(String(other._id));
+    expect(String((await User.findById(student._id)).teacherId)).toBe(String(other._id));
+    expect(String((await User.findById(stays._id)).teacherId)).toBe(String(teacher._id));
+    // the new owner sees it; the old one no longer does
+    currentUser = other;
+    expect((await req().get('/api/teacher/classes')).body.classes.map((c) => c.className)).toContain('Moving');
+    currentUser = teacher;
+    expect((await req().get('/api/teacher/classes')).body.classes.map((c) => c.className)).not.toContain('Moving');
+  });
 
   test('archive / restore through the admin PATCH', async () => {
     const cls = await full(5);
