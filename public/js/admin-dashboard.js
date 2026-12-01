@@ -828,7 +828,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <td>${formatDate(s.lastLogin)}</td>
                 <td>
                     <button class="btn-icon edit-roles-btn" data-userid="${id}" data-username="${name}" data-roles="${escapeHtml(rolesHeld.join(','))}" title="Edit Roles" aria-label="Edit roles for ${name}">
-                        <i class="fas fa-user-tag"></i>
+                        <i class="fas fa-user-tag" aria-hidden="true"></i><span class="btn-icon-label">Roles</span>
                     </button>
                     <button class="btn-icon view-as-user-btn" data-userid="${id}" data-username="${name}" data-role="${escapeHtml(s.role || '')}" title="View as ${name}" aria-label="View as ${name}">
                         <i class="fas fa-eye"></i>
