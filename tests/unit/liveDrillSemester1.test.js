@@ -1,0 +1,297 @@
+/**
+ * Semester 1 Exam Reviews — Algebra 1 (alg1s1), Honors Geometry (hgeos1), Algebra 2 (alg2s1).
+ *
+ * Each bank is the semester's chapter banks on one shelf apiece (kit.adopt) plus the practice exam's
+ * own question types. The adopted templates are re-solved in their own suites; here every play of
+ * every template is checked for form, and every NEW template with a computed answer is re-solved
+ * from the printed question — the key is never trusted because the bank said so.
+ */
+const { dealPlay, DRILLS, listPlaybooks, listSections } = require('../../utils/liveDrill/engine');
+const solo = require('../../utils/liveDrill/solo');
+const { adopt, weighted, makeBank } = require('../../utils/liveDrill/prep/kit');
+const A1 = require('../../utils/liveDrill/review/alg1Sem1');
+const GEO = require('../../utils/liveDrill/review/hgeoSem1');
+const A2 = require('../../utils/liveDrill/review/alg2Sem1');
+
+const plain = (h) => String(h).replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<sup>/g, '^').replace(/<\/sup>/g, '').replace(/<br>/g, ' ; ').replace(/<[^>]*>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/−/g, '-').replace(/\s+/g, ' ').trim();
+function deal(bank, id, n = 150) {
+  let s = 2468 + id.length * 7919;
+  const rand = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(bank.makePlay(bank.TEMPLATES[id].book, Object.keys(bank.TEMPLATES).filter((k) => k !== id), rand));
+  return out;
+}
+const keyText = (p) => plain(p.choices.find((c) => c.k === p.answer).html);
+const wrongs = (p) => p.choices.filter((c) => c.k !== p.answer).map((c) => plain(c.html));
+const promptOf = (p) => plain((p.card.match(/<div class="posed-q[^"]*">([\s\S]*?)<\/div>/) || [])[1] || '');
+const askOf = (p) => plain((p.card.match(/<p class="posed-ask[^"]*">([\s\S]*?)<\/p>/) || [])[1] || '');
+const nums = (s) => (plain(s).match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+const co = (v) => (v === '' || v === '+' ? 1 : v === '-' ? -1 : Number(v));
+/** "3x - 4" / "x + 2" / "-2x" → [a, b] */
+function linOf(s) { const m = plain(s).replace(/\s/g, '').match(/^(-?\d*)[a-z](?:([+-]\d+))?$/); return [co(m[1]), m[2] ? Number(m[2]) : 0]; }
+
+// ---- polynomials, for the factoring book: text → coefficient array (index = power)
+const padd = (a, b) => { const o = []; for (let i = 0; i < Math.max(a.length, b.length); i++) o[i] = (a[i] || 0) + (b[i] || 0); return o; };
+const pmul = (a, b) => { const o = Array(a.length + b.length - 1).fill(0); a.forEach((x, i) => b.forEach((y, j) => { o[i + j] += x * y; })); return o; };
+const trim = (a) => { const o = [...a]; while (o.length > 1 && !o[o.length - 1]) o.pop(); return o; };
+function polyOf(s) {
+  let out = [0];
+  for (const t of plain(s).replace(/\s/g, '').replace(/-/g, '+-').split('+').filter(Boolean)) {
+    const m = t.match(/^(-?\d*)(x)?(?:\^(\d))?$/); if (!m) throw new Error(`not a term: ${t} in ${s}`);
+    const e = m[2] ? Number(m[3] || 1) : 0; const term = Array(e + 1).fill(0); term[e] = m[2] ? co(m[1]) : Number(m[1]); out = padd(out, term);
+  }
+  return trim(out);
+}
+/** "3x(x - 5)(x + 5)" / "(x + 4)^2(x^2 + 8)" / "4(x^2 + x - 6)" → the expanded polynomial */
+function expand(s) {
+  const t = plain(s).replace(/\s/g, ''); const lead = t.match(/^[^(]*/)[0]; let out = lead ? polyOf(lead) : [1];
+  for (const m of t.slice(lead.length).matchAll(/\(([^()]*)\)(?:\^(\d))?/g)) for (let i = 0; i < Number(m[2] || 1); i++) out = pmul(out, polyOf(m[1]));
+  return trim(out);
+}
+const gcdAll = (xs) => xs.reduce((g, x) => { let [a, b] = [Math.abs(g), Math.abs(x)]; while (b) [a, b] = [b, a % b]; return a; }, 0);
+
+const BANKS = [['alg1s1', A1, 'algebra', 'Algebra 1 · Semester 1 Exam Review'], ['hgeos1', GEO, 'geometry', 'Honors Geometry · Semester 1 Exam Review'], ['alg2s1', A2, 'algebra2', 'Algebra 2 · Semester 1 Exam Review']];
+
+describe.each(BANKS)('%s: every play is well formed', (drill, bank, hub, title) => {
+  test.each(Object.keys(bank.TEMPLATES))('%s', (id) => {
+    for (const p of deal(bank, id, 60)) {
+      expect(p.id).toBe(id); expect(p.card).toBeTruthy(); expect(p.tell).toBeTruthy(); expect(p.playbook).toBe(bank.TEMPLATES[id].book);
+      // "undefined" is a word of the course (an undefined slope, the undefined terms), so only the NEW templates are held to it
+      const leak = /^(m[1-6]|c[1-5]|u[1-4])[A-Z]/.test(id) ? /NaN|\[object|\$\{/ : /undefined|NaN|\[object|\$\{/;
+      expect(p.card.replace(/<[^>]*>/g, '')).not.toMatch(/[<>]/); expect(p.card).not.toMatch(leak); expect(p.tell).not.toMatch(leak);
+      if (p.input === 'number') { expect(Number.isInteger(Number(p.answer))).toBe(true); if (Number(p.answer) < 0) expect(p.neg).toBe(true); }
+      else {
+        expect(p.choices.length).toBeGreaterThanOrEqual(2); expect(p.choices.length).toBeLessThanOrEqual(4);
+        expect(new Set(p.choices.map((c) => plain(c.html))).size).toBe(p.choices.length); expect(p.choices.map((c) => c.k)).toContain(p.answer);
+        for (const c of p.choices) expect(c.html).not.toMatch(leak);
+      }
+    }
+  });
+
+  test('registered on the Test Prep clocks, on its course hub, a book per strand and no numbered sections', () => {
+    expect(DRILLS[drill].native).toBe(bank); expect(DRILLS[drill].scoring).toBe('prep'); expect(DRILLS[drill].title).toBe(title);
+    expect(solo.HUBS[hub].games.find((g) => g.drill === drill).name).toBe('Semester 1 Exam Review');
+    expect(listPlaybooks(drill).map((b) => b.key)).toEqual(Object.keys(bank.BOOKS)); expect(listSections(drill)).toEqual([]);
+    for (const book of Object.keys(bank.BOOKS)) expect(dealPlay(drill, book, 's', 1, []).id).toBeTruthy();
+    expect(dealPlay(drill, 'all', 'x', 7, [])).toEqual(dealPlay(drill, 'all', 'x', 7, []));
+  });
+
+  test('every book has templates, a single book deals only its own, and Whole Exam reaches every template', () => {
+    for (const book of Object.keys(bank.BOOKS).filter((k) => k !== 'all')) {
+      const own = Object.keys(bank.TEMPLATES).filter((id) => bank.TEMPLATES[id].book === book); expect(own.length).toBeGreaterThanOrEqual(8);
+      const seen = new Set(); for (let n = 1; n <= 60 * own.length; n++) seen.add(dealPlay(drill, book, 'seed', n, []).id);
+      expect([...seen].sort()).toEqual(own.sort());
+    }
+    expect(Object.values(bank.TEMPLATES).every((t) => t.book !== 'all' && bank.BOOKS[t.book])).toBe(true);
+    const all = new Set(); for (let n = 1; n <= 6000; n++) all.add(dealPlay(drill, 'all', 'seed', n, []).id);
+    expect(all.size).toBe(Object.keys(bank.TEMPLATES).length);
+  });
+
+  test('Whole Exam follows the practice exam\'s mix, not the template count', () => {
+    const total = Object.values(bank.weights).reduce((a, b) => a + b, 0); const N = 4000; const seen = {};
+    for (let n = 1; n <= N; n++) { const b = dealPlay(drill, 'all', 'mix', n, []).playbook; seen[b] = (seen[b] || 0) + 1; }
+    expect(Object.keys(bank.weights).sort()).toEqual(Object.keys(bank.BOOKS).filter((k) => k !== 'all').sort());
+    for (const [book, w] of Object.entries(bank.weights)) expect(Math.abs(seen[book] / N - w / total)).toBeLessThan(0.03);
+  });
+});
+
+describe('search: a topic lands on the lesson, the semester review by name', () => {
+  const { search } = require('../../utils/liveDrill/search');
+  const ids = (q, opts) => search(q, opts).map((r) => r.drill);
+  test('a topic word never puts a semester review above a lesson drill', () => {
+    for (const q of ['slope', 'factoring', 'inverse', 'converse', 'compound inequality', 'y=mx+b', 'congruent triangles', 'systems']) {
+      const got = ids(q); const firstRecap = got.findIndex((d) => /s1$/.test(d)); const lastLesson = got.map((d) => /s1$/.test(d)).lastIndexOf(false);
+      if (firstRecap >= 0) expect(firstRecap).toBeGreaterThan(lastLesson);
+    }
+  });
+  test('"semester exam" finds each course\'s review, the searcher\'s own course first', () => {
+    expect(ids('semester 1 exam', { hub: 'algebra' })[0]).toBe('alg1s1');
+    expect(ids('semester exam', { hub: 'geometry' })[0]).toBe('hgeos1');
+    expect(ids('semester exam', { hub: 'algebra2' })[0]).toBe('alg2s1');
+    expect(ids('exam review', { limit: 50 })).toEqual(expect.arrayContaining(['alg1s1', 'hgeos1', 'alg2s1']));
+  });
+});
+
+describe('the kit: adopt and weighted', () => {
+  const src = makeBank({ all: { name: 'All' }, a: { name: 'A' }, b: { name: 'B' } }, { one: { book: 'a', make: () => ({ ask: 'q', prompt: 'p', typed: 1, tell: 't' }) }, two: { book: 'b', make: () => ({ ask: 'q', prompt: 'p', typed: 2, tell: 't' }) } });
+  test('adopt re-shelves the SAME template function under a prefixed id, and leaves out unmapped books', () => {
+    const got = adopt(src, 'c9', { a: 'ch9' });
+    expect(Object.keys(got)).toEqual(['c9One']); expect(got.c9One.book).toBe('ch9'); expect(got.c9One.make).toBe(src.TEMPLATES.one.make);
+  });
+  test('the semester banks adopt the chapter banks\' own functions — a fix there is a fix here', () => {
+    expect(A1.TEMPLATES.m6AndIneq.make).toBe(require('../../utils/liveDrill/review/alg1Ch6').TEMPLATES.andIneq.make);
+    expect(GEO.TEMPLATES.c5Criterion.make).toBe(require('../../utils/liveDrill/review/hgeoCh5').TEMPLATES.criterion.make);
+    expect(A2.TEMPLATES.u4TurningPoint.make).toBe(require('../../utils/liveDrill/review/alg2Unit4').TEMPLATES.turningPoint.make);
+    // what the exam does not carry is not adopted
+    expect(Object.keys(A1.TEMPLATES).some((id) => /^m4(IsArithmetic|NthFormula)/.test(id))).toBe(false);
+    expect(Object.keys(A2.TEMPLATES).some((id) => /^u1Matrix/.test(id))).toBe(false);
+  });
+  test('weighted: one book deals as before; the whole bank picks a book by weight', () => {
+    const w = weighted(src, { a: 3, b: 1 }); let s = 7; const rand = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+    expect(w.makePlay('b', [], rand).id).toBe('two');
+    let ones = 0; for (let i = 0; i < 2000; i++) if (w.makePlay('all', [], rand).id === 'one') ones++;
+    expect(ones / 2000).toBeGreaterThan(0.7); expect(ones / 2000).toBeLessThan(0.8);
+  });
+});
+
+describe('Algebra 1 Semester 1 — the new templates, re-solved from the question text', () => {
+  test('equations: the identity\'s k, the perimeter triangle, the sign-up fee, how many solutions', () => {
+    for (const p of deal(A1, 'identityK')) { const m = promptOf(p).match(/^(\d+)\(x ([+-]) (\d+)\) = \1x \+ k$/); expect(Number(p.answer)).toBe(Number(m[1]) * (m[2] === '-' ? -1 : 1) * Number(m[3])); }
+    for (const p of deal(A1, 'trianglePerimeter')) {
+      const m = promptOf(p).match(/are (.+), (.+) and (.+)\. Its perimeter is (\d+) cm/); const x = Number(p.answer); const sides = [m[1], m[2], m[3]].map(linOf).map(([a, b]) => a * x + b);
+      expect(sides.reduce((a, b) => a + b)).toBe(Number(m[4])); for (const s of sides) expect(s).toBeGreaterThan(0);
+      for (const s of sides) expect(2 * s).toBeLessThan(Number(m[4])); // a real triangle: each side shorter than the other two together
+    }
+    for (const p of deal(A1, 'signUpFee')) { const [fee, rate, total] = nums(promptOf(p)); expect(fee + rate * Number(p.answer)).toBe(total); }
+    for (const p of deal(A1, 'absHowMany')) { const c = Number(promptOf(p).split('=')[1]); expect(keyText(p)).toBe(c > 0 ? 'two solutions' : c === 0 ? 'one solution' : 'no solution'); }
+  });
+  test('functions and slope: domain from the range, cost per unit, the candle', () => {
+    for (const p of deal(A1, 'domainFromRange')) {
+      const m = promptOf(p).match(/y = (.+) is \{(.+)\}/); const [a, b] = linOf(m[1]);
+      expect(nums(keyText(p)).map((x) => a * x + b)).toEqual(nums(m[2]));
+      for (const w of wrongs(p)) expect(nums(w).map((x) => a * x + b)).not.toEqual(nums(m[2]));
+    }
+    for (const p of deal(A1, 'costPerUnit')) { const [c1, x1, c2, x2] = nums(promptOf(p)); expect((c2 - c1) / (x2 - x1)).toBe(Number(p.answer)); }
+    for (const p of deal(A1, 'burnOut')) { const [r, H] = nums(promptOf(p)); expect(r).toBeLessThan(0); expect(r * Number(p.answer) + H).toBeCloseTo(0, 9); }
+  });
+  test('writing lines: the point and slope, the same slope, the table\'s model, the prediction', () => {
+    for (const p of deal(A1, 'pointAndSlope')) {
+      const m = promptOf(p).match(/^y ([+-]) (\d+) = (-?\d+)\(x ([+-]) (\d+)\)$/); const k = (m[1] === '-' ? 1 : -1) * Number(m[2]); const h = (m[4] === '-' ? 1 : -1) * Number(m[5]);
+      expect(nums(keyText(p))).toEqual([h, k, Number(m[3])]);
+    }
+    for (const p of deal(A1, 'sameSlope')) {
+      const [m] = linOf(promptOf(p).replace('y = ', '')); const slope = (s) => { const q = s.replace(/\s/g, '').match(/^(-?\d*)x([+-]\d*)y=/); return -co(q[1]) / co(q[2]); };
+      expect(slope(keyText(p))).toBe(m); for (const w of wrongs(p)) expect(slope(w)).not.toBe(m);
+    }
+    for (const p of deal(A1, 'tableModel')) {
+      const cells = [...p.card.matchAll(/>([^<>]+)<\/text>/g)].map((c) => c[1]).filter((c) => /^[\d.]+$/.test(c)).map(Number); expect(cells.length).toBe(6);
+      const fits = (s) => { const [m, b] = nums(s); return [0, 2, 4].every((i) => Math.abs(m * cells[i] + b - cells[i + 1]) < 1e-9); };
+      expect(fits(keyText(p))).toBe(true); for (const w of wrongs(p)) expect(fits(w)).toBe(false);
+    }
+    for (const p of deal(A1, 'predictFit')) { const [m, b] = nums(promptOf(p)); const [x] = nums(askOf(p)); expect(Number(keyText(p))).toBeCloseTo(m * x + b, 6); }
+  });
+  test('inequalities: the fewest for a profit, the graph\'s compound inequality, the special cases, the flip', () => {
+    for (const p of deal(A1, 'fewestForProfit')) {
+      const [price, cost, fixed] = nums(promptOf(p).replace(/\$/g, ' ')); const n = Number(p.answer);
+      expect(price * n).toBeGreaterThan(cost * n + fixed); expect(price * (n - 1)).toBeLessThanOrEqual(cost * (n - 1) + fixed);
+    }
+    for (const p of deal(A1, 'compoundFromGraph')) {
+      const t = promptOf(p); const [lo, hi] = nums(t); const dots = t.match(/CLOSED|OPEN/g).map((d) => d === 'CLOSED'); const key = keyText(p);
+      const holds = (x) => { const m = key.match(/^(-?\d+) (<|≤) x (<|≤) (-?\d+)$/); if (m) return (m[2] === '≤' ? x >= +m[1] : x > +m[1]) && (m[3] === '≤' ? x <= +m[4] : x < +m[4]); const o = key.match(/^x (<|≤) (-?\d+) or x (>|≥) (-?\d+)$/); return (o[1] === '≤' ? x <= +o[2] : x < +o[2]) || (o[3] === '≥' ? x >= +o[4] : x > +o[4]); };
+      const shaded = (x) => (/BETWEEN/.test(t) ? (dots[0] ? x >= lo : x > lo) && (dots[1] ? x <= hi : x < hi) : (dots[0] ? x <= lo : x < lo) || (dots[1] ? x >= hi : x > hi));
+      for (let x = -10; x <= 10; x += 0.5) expect(holds(x)).toBe(shaded(x));
+    }
+    for (const p of deal(A1, 'absIneqSpecial')) { const t = promptOf(p); const [a, c] = nums(t); expect(c).toBeLessThan(a); expect(keyText(p)).toBe(/</.test(t) ? 'no solution' : 'all real numbers'); }
+    for (const p of deal(A1, 'flipCheck')) {
+      const m = promptOf(p).match(/^(.+) (<|>) (-?\d+)$/); const [a, b] = linOf(m[1]); const k = keyText(p).match(/^x (<|>) (-?\d+)$/);
+      for (let x = -30; x <= 30; x += 0.5) { if (x === +k[2]) continue; expect(k[1] === '<' ? x < +k[2] : x > +k[2]).toBe(m[2] === '<' ? a * x + b < +m[3] : a * x + b > +m[3]); }
+    }
+  });
+});
+
+describe('Geometry Semester 1 — the new templates, re-solved from the question text', () => {
+  const clauses = (s) => { const m = plain(s).match(/^If (.+), then (.+)\.$/); return m && [m[1], m[2]]; };
+  test('Chapter 1: perimeter on the coordinate plane, the supplement story', () => {
+    for (const p of deal(GEO, 'coordPerimeter')) {
+      const v = nums(promptOf(p)); const P = [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]]]; const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      expect(d(P[0], P[1]) + d(P[1], P[2]) + d(P[2], P[0])).toBeCloseTo(Number(p.answer), 9);
+    }
+    for (const p of deal(GEO, 'supplementStory')) {
+      const t = promptOf(p); const c = nums(t)[0]; const k = { twice: 2, 'three times': 3, 'four times': 4, 'five times': 5 }[t.match(/than (.+) its/)[1]]; const total = /supplement/.test(t) ? 180 : 90;
+      const angle = Number(p.answer); expect(angle).toBe(k * (total - angle) + c); expect(angle).toBeLessThan(total);
+    }
+  });
+  test('Chapter 2: conditionals — if-then form, converse / inverse / contrapositive, hypothesis and conclusion', () => {
+    for (const p of deal(GEO, 'relatedConditional')) {
+      const [h, c] = clauses(promptOf(p)); const [kh, kc] = clauses(keyText(p)); const kind = askOf(p).match(/the (\w+) of/)[1]; const neg = (s) => / not /.test(s);
+      expect(neg(h) || neg(c)).toBe(false);
+      if (kind === 'converse') expect([kh, kc]).toEqual([c, h]);
+      else { expect(neg(kh) && neg(kc)).toBe(true); const strip = (s) => s.replace(/ (?:do|does|are|is) not /, ' ').split(' ').slice(0, 2).join(' '); expect(strip(kh).split(' ')[0]).toBe((kind === 'inverse' ? h : c).split(' ')[0]); }
+      expect(wrongs(p)).not.toContain(keyText(p));
+    }
+    for (const p of deal(GEO, 'ifThenForm')) { expect(clauses(keyText(p))).toBeTruthy(); expect(keyText(p)).not.toMatch(/ not |if and only if/); }
+    for (const p of deal(GEO, 'hypothesisConclusion')) { const [h, c] = clauses(promptOf(p)); expect(keyText(p).toLowerCase()).toBe((/hypothesis/.test(askOf(p)) ? h : c).toLowerCase()); }
+    for (const p of deal(GEO, 'syllogism')) { const [a, b] = promptOf(p).split(' ; ').map(clauses); expect(a[1]).toBe(b[0]); expect(clauses(keyText(p))).toEqual([a[0], b[1]]); }
+    for (const p of deal(GEO, 'detachment')) { const [cond, fact] = promptOf(p).split(' ; '); expect(clauses(cond)).toBeTruthy(); expect(fact).toBeTruthy(); expect(p.choices.map((c) => plain(c.html))).toContain('No valid conclusion'); }
+  });
+  test('Chapter 2: patterns, properties of equality, proof reasons', () => {
+    for (const p of deal(GEO, 'pattern')) {
+      const s = nums(promptOf(p)); expect(s.length).toBe(5); const d = s.slice(1).map((v, i) => v - s[i]); const dd = d.slice(1).map((v, i) => v - d[i]);
+      const ratio = s[1] / s[0]; const geometric = s.every((v, i) => i === 0 || v === s[i - 1] * ratio);
+      const next = geometric && ratio !== 1 && !dd.every((v) => v === 0) ? s[4] * ratio : s[4] + d[3] + dd[2];
+      if (!geometric) expect(new Set(dd).size).toBe(1); // one rule fits: the differences are constant, or grow by a constant
+      expect(Number(p.answer)).toBe(next);
+    }
+    for (const p of deal(GEO, 'equalityProperty')) {
+      const t = promptOf(p); const key = keyText(p); let m;
+      if ((m = t.match(/^x - (\d+) = (\d+) → x = (\d+)$/))) { expect(+m[2] + +m[1]).toBe(+m[3]); expect(key).toBe('Addition Property of Equality'); }
+      else if ((m = t.match(/^x \+ (\d+) = (\d+) → x = (\d+)$/))) { expect(+m[2] - +m[1]).toBe(+m[3]); expect(key).toBe('Subtraction Property of Equality'); }
+      else if ((m = t.match(/^x\/(\d+) = (\d+) → x = (\d+)$/))) { expect(+m[2] * +m[1]).toBe(+m[3]); expect(key).toBe('Multiplication Property of Equality'); }
+      else if ((m = t.match(/^(\d+)x = (\d+) → x = (\d+)$/))) { expect(+m[2] / +m[1]).toBe(+m[3]); expect(key).toBe('Division Property of Equality'); }
+      else if ((m = t.match(/^(\d+)\(x \+ (\d+)\) = \1x \+ (\d+)$/))) { expect(+m[1] * +m[2]).toBe(+m[3]); expect(key).toBe('Distributive Property'); }
+      else expect(key).toMatch(/^(Substitution|Symmetric|Reflexive|Transitive) Property of Equality$/);
+    }
+    for (const p of deal(GEO, 'proofReason', 300)) {
+      expect(p.card).toContain('class="pf"'); const w = wrongs(p); const key = keyText(p); expect(key).not.toBe('Given');
+      // Substitution and Transitive justify the same kind of step in different books: never one against the other
+      if (/^(Substitution|Transitive) Property of Equality$/.test(key)) expect(w.some((x) => /^(Substitution|Transitive) Property of Equality$/.test(x))).toBe(false);
+    }
+  });
+  test('Chapter 5: the largest angle, and what else a criterion needs', () => {
+    for (const p of deal(GEO, 'largestAngle')) {
+      const e = [...promptOf(p).matchAll(/\(([^()]+)\)°/g)].map((m) => linOf(m[1])); expect(e.length).toBe(3);
+      const x = (180 - e.reduce((s, [, b]) => s + b, 0)) / e.reduce((s, [a]) => s + a, 0); expect(Number.isInteger(x)).toBe(true);
+      const ang = e.map(([a, b]) => a * x + b); for (const v of ang) expect(v).toBeGreaterThan(0);
+      expect(Number(p.answer)).toBe(/LARGEST/.test(askOf(p)) ? Math.max(...ang) : Math.min(...ang)); expect(new Set(ang).size).toBe(3);
+    }
+    for (const p of deal(GEO, 'whatElse')) {
+      const crit = askOf(p).match(/by (\w+)\?/)[1]; const parts = [...promptOf(p).replace('Given: ', '').replace(/\.$/, '').split(' and '), keyText(p)].map((s) => s.split(' ≅ ')[0]);
+      const sides = parts.filter((s) => !s.startsWith('∠')); const angles = parts.filter((s) => s.startsWith('∠')).map((s) => s.slice(1));
+      expect(new Set(parts).size).toBe(3);
+      if (crit === 'SAS') { expect(sides.length).toBe(2); const shared = [...sides[0]].filter((v) => sides[1].includes(v)); expect(shared).toEqual(angles); }
+      else { expect(angles.length).toBe(2); expect(sides.length).toBe(1); const between = angles.every((v) => sides[0].includes(v)); expect(between).toBe(crit === 'ASA'); }
+    }
+  });
+});
+
+describe('Algebra 2 Semester 1 — the new templates, re-solved from the question text', () => {
+  const FACTOR = ['factorTrinomial', 'factorLeading', 'gcfTrinomial', 'differenceOfSquares', 'cubes', 'gcfThenSquares', 'grouping', 'quadraticForm'];
+  test.each(FACTOR)('%s: the key multiplies back to the printed polynomial, and is factored completely', (id) => {
+    for (const p of deal(A2, id)) {
+      const want = polyOf(promptOf(p)); const key = keyText(p); expect(expand(key)).toEqual(want);
+      // completely: no factor still has a common factor, a difference of squares, or integer roots left in a quadratic
+      for (const m of key.replace(/\s/g, '').matchAll(/\(([^()]*)\)/g)) {
+        const f = polyOf(m[1]); expect(gcdAll(f)).toBe(1);
+        if (f.length === 3) { const disc = f[1] * f[1] - 4 * f[2] * f[0]; expect(disc >= 0 && Number.isInteger(Math.sqrt(disc))).toBe(false); }
+      }
+      // a wrong choice either multiplies to something else or is the right product left unfinished
+      for (const w of wrongs(p)) {
+        if (JSON.stringify(expand(w)) !== JSON.stringify(want)) continue;
+        const unfinished = [...w.replace(/\s/g, '').matchAll(/\(([^()]*)\)/g)].some((m) => { const f = polyOf(m[1]); const disc = f.length === 3 ? f[1] * f[1] - 4 * f[2] * f[0] : -1; return gcdAll(f) > 1 || (disc >= 0 && Number.isInteger(Math.sqrt(disc))); }) || gcdAll(polyOf(w.replace(/\s/g, '').match(/\(([^()]*)\)/)[1])) > 1 || (/^x\(/.test(w.replace(/\s/g, '')));
+        expect(unfinished).toBe(true);
+      }
+    }
+  });
+  test('which is prime: only the key has no integer factoring', () => {
+    const factors = (s) => { const f = polyOf(s); const disc = f[1] * f[1] - 4 * f[2] * f[0]; return gcdAll(f) > 1 || (disc >= 0 && Number.isInteger(Math.sqrt(disc))); };
+    for (const p of deal(A2, 'whichIsPrime')) { expect(factors(keyText(p))).toBe(false); for (const w of wrongs(p)) expect(factors(w)).toBe(true); }
+  });
+  test('which method: the name fits the printed polynomial', () => {
+    for (const p of deal(A2, 'factoringMethod')) {
+      const f = polyOf(promptOf(p)); const key = keyText(p); const terms = f.filter(Boolean).length; const cube = (n) => Number.isInteger(Math.round(Math.cbrt(Math.abs(n)))) && Math.round(Math.cbrt(Math.abs(n))) ** 3 === Math.abs(n);
+      if (key === 'difference of squares') { expect(f.length).toBe(3); expect(terms).toBe(2); expect(f[0]).toBeLessThan(0); expect(Number.isInteger(Math.sqrt(-f[0]))).toBe(true); }
+      else if (/cubes/.test(key)) { expect(f.length).toBe(4); expect(terms).toBe(2); expect(cube(f[0])).toBe(true); expect(f[0] > 0).toBe(key === 'sum of cubes'); }
+      else if (key === 'grouping') { expect(terms).toBe(4); expect(f[3] * f[0]).toBe(f[2] * f[1]); }
+      else { expect(key).toBe('GCF first, then a trinomial'); expect(gcdAll(f)).toBeGreaterThan(1); expect(terms).toBe(3); }
+    }
+  });
+  test('the stories: the largest fenced area, the kicked ball\'s model', () => {
+    for (const p of deal(A2, 'maxArea')) { const [F] = nums(promptOf(p)); let best = 0; for (let x = 0; x <= F / 2; x += 0.25) best = Math.max(best, x * (F - 2 * x)); expect(Number(p.answer)).toBe(best); }
+    for (const p of deal(A2, 'kickModel')) {
+      const [H, Tm] = nums(promptOf(p)); const h = (s, t) => { const m = s.match(/^h = (-?\d+)\(t ([+-]) ([\d.]+)\)\^2 \+ ([\d.]+)$/); return +m[1] * (t + (m[2] === '-' ? -1 : 1) * +m[3]) ** 2 + +m[4]; };
+      const fits = (s) => Math.abs(h(s, 0)) < 1e-9 && Math.abs(h(s, Tm) - H) < 1e-9 && h(s, Tm + 1) < H;
+      expect(fits(keyText(p))).toBe(true); for (const w of wrongs(p)) expect(fits(w)).toBe(false);
+    }
+  });
+});

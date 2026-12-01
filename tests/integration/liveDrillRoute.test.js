@@ -103,7 +103,7 @@ describe('live drill over HTTP', () => {
   test('the setup lists every drill with its playbooks and its own settings', async () => {
     const r = await req.get('/api/live-drill/host/drills');
     expect(r.status).toBe(200);
-    expect(r.body.drills.map((d) => d.id)).toEqual(['algebra', 'geometry', 'facts', 'alg1m1', 'alg1m2', 'alg1m3', 'alg1m4', 'alg1m5', 'alg1m6', 'alg1m7', 'alg1m8', 'alg1m9', 'alg1m10', 'alg1m11', 'alg1m12', 'alg1m13', 'hgeo1', 'hgeo3', 'hgeo4', 'hgeo5', 'hgeo6', 'hgeo7', 'hgeo8', 'hgeo9', 'hgeo10', 'hgeo11', 'alg2', 'alg2u0', 'alg2u1', 'alg2u2', 'alg2u3', 'alg2u4', 'congruence']);
+    expect(r.body.drills.map((d) => d.id)).toEqual(['algebra', 'geometry', 'facts', 'alg1m1', 'alg1m2', 'alg1m3', 'alg1m4', 'alg1m5', 'alg1m6', 'alg1s1', 'alg1m7', 'alg1m8', 'alg1m9', 'alg1m10', 'alg1m11', 'alg1m12', 'alg1m13', 'hgeo1', 'hgeo3', 'hgeo4', 'hgeo5', 'hgeos1', 'hgeo6', 'hgeo7', 'hgeo8', 'hgeo9', 'hgeo10', 'hgeo11', 'alg2', 'alg2u0', 'alg2u1', 'alg2u2', 'alg2u3', 'alg2u4', 'alg2s1', 'congruence']);
     expect(r.body.drills.every((d) => d.playbooks.length > 1 && !d.unavailable && d.settings.huddle.secondsPerPlay.length)).toBe(true);
     // the picker groups by course: every drill names one, Math Facts (on every hub) is "Any class", courses come in hub order
     expect(r.body.courses.map((c) => c.id)).toEqual(['algebra', 'geometry', 'algebra2', 'any']);
@@ -680,7 +680,7 @@ describe('solo practice (/drill/<hub>)', () => {
   test('a hub lists its games with playbooks, clock and scoring — no account needed', async () => {
     const r = await req.get('/api/live-drill/solo/hubs/algebra');
     expect(r.status).toBe(200);
-    expect(r.body.games.map((g) => g.drill)).toEqual(['algebra', 'alg1m1', 'alg1m2', 'alg1m3', 'alg1m4', 'alg1m5', 'alg1m6', 'alg1m7', 'alg1m8', 'alg1m9', 'alg1m10', 'alg1m11', 'alg1m12', 'alg1m13', 'facts']);
+    expect(r.body.games.map((g) => g.drill)).toEqual(['algebra', 'alg1m1', 'alg1m2', 'alg1m3', 'alg1m4', 'alg1m5', 'alg1m6', 'alg1s1', 'alg1m7', 'alg1m8', 'alg1m9', 'alg1m10', 'alg1m11', 'alg1m12', 'alg1m13', 'facts']);
     const facts = r.body.games.find((g) => g.drill === 'facts');
     expect(facts.typed).toBe(true);
     expect(facts.scoring).toEqual({ gains: [6, 4, 2], withinMs: [3000, 6000], miss: 2 });
@@ -688,7 +688,7 @@ describe('solo practice (/drill/<hub>)', () => {
     expect((await req.get('/api/live-drill/solo/hubs')).body.hubs).toHaveLength(3);
     const a2 = await req.get('/api/live-drill/solo/hubs/algebra2');
     // the course drill, then the teacher's unit reviews in teaching order, then Math Facts
-    expect(a2.body.games.map((g) => g.drill)).toEqual(['alg2', 'alg2u0', 'alg2u1', 'alg2u2', 'alg2u3', 'alg2u4', 'facts']);
+    expect(a2.body.games.map((g) => g.drill)).toEqual(['alg2', 'alg2u0', 'alg2u1', 'alg2u2', 'alg2u3', 'alg2u4', 'alg2s1', 'facts']);
     expect(a2.body.games[3].sections.map((s) => s.key)).toEqual(['2.1', '2.2', '2.3']);
     expect(a2.body.games[0].playbooks.map((b) => b.key)).toEqual(['all', 'quad', 'poly', 'rad', 'exp', 'rational', 'func', 'seq']);
   });

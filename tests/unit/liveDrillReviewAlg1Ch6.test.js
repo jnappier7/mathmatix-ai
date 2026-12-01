@@ -55,9 +55,9 @@ describe('alg1m6: every play is well formed', () => {
       else { expect(p.choices.length).toBeGreaterThanOrEqual(2); expect(p.choices.length).toBeLessThanOrEqual(4); expect(new Set(p.choices.map((c) => plain(c.html))).size).toBe(p.choices.length); expect(p.choices.map((c) => c.k)).toContain(p.answer); expect(p.card).not.toContain('posed-ans'); }
     }
   });
-  test('registered as a standard-scoring native drill, on the algebra hub between Module 5 and Module 7, reachable from Whole Module', () => {
+  test('registered as a standard-scoring native drill, on the algebra hub after Module 5 and before Module 7 (the Semester 1 Exam Review sits between), reachable from Whole Module', () => {
     expect(DRILLS.alg1m6.native).toBe(M6); expect(DRILLS.alg1m6.scoring).toBeUndefined();
-    const order = solo.HUBS.algebra.games.map((g) => g.drill); expect(order.indexOf('alg1m6')).toBe(order.indexOf('alg1m5') + 1); expect(order.indexOf('alg1m7')).toBe(order.indexOf('alg1m6') + 1);
+    const order = solo.HUBS.algebra.games.map((g) => g.drill); expect(order.indexOf('alg1m6')).toBe(order.indexOf('alg1m5') + 1); expect(order.slice(order.indexOf('alg1m6') + 1, order.indexOf('alg1m7'))).toEqual(['alg1s1']);
     const seen = new Set(); for (let n = 1; n <= 700; n++) seen.add(dealPlay('alg1m6', 'all', 'seed', n, []).id);
     expect([...seen].sort()).toEqual(Object.keys(M6.TEMPLATES).sort());
     for (const book of Object.keys(M6.BOOKS)) expect(dealPlay('alg1m6', book, 's', 1, []).id).toBeTruthy();
