@@ -71,11 +71,49 @@ function esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function cellHTML(p) {
+// Already-typeset math and HTML tags: paperMath leaves these alone.
+const PROTECTED = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|<[^>]*>)/;
+// 3/4 and 2 1/3 — but not a date (1/2/2026), a slope term (3/4x) or a decimal.
+const PLAIN_FRACTION = /(?<![\w/.\\])(?:(\d+) )?(\d+)\/(\d+)(?![\w/]|\.\d)/g;
+const OPERATOR_TEX = { '−': '-', '+': '+', '×': '\\times', '÷': '\\div', '=': '=' };
+
+/**
+ * Typeset the plain-text arithmetic a bank item is stored with, for paper.
+ * "Subtract: 4/7 - 1/4" is stored that way so it can be typed and graded; on
+ * a printed page a fraction is stacked and a minus is a minus, not a hyphen.
+ * Text only — anything already in math delimiters or an HTML tag is left as
+ * the author wrote it.
+ */
+function paperMath(text) {
+  const parts = String(text == null ? '' : text).split(PROTECTED);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = parts[i]
+      .replace(PLAIN_FRACTION, (m, whole, n, d) => (+d === 0 ? m : `$${whole || ''}\\dfrac{${n}}{${d}}$`))
+      // a minus between numbers, and a leading negative sign
+      .replace(/([\d)$]) - (?=[\d($])/g, '$1 − ')
+      .replace(/(^|[\s(=,])-(?=[\d$])/g, '$1−');
+  }
+  let out = parts.join('');
+  // A negative fraction carries its sign inside the math…
+  out = out.replace(/−\$(\d*\\dfrac)/g, (m, f) => `$-${f}`);
+  // …and fractions joined by an operator are ONE expression, so the operator
+  // is set at the fractions' height instead of sitting on the text baseline.
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(/(\\dfrac\{\d+\}\{\d+\})\$ ([−+×÷=]) \$(?=-?\d*\\dfrac)/g, (m, f, op) => `${f} ${OPERATOR_TEX[op]} `);
+  } while (out !== prev);
+  return out;
+}
+
+function cellHTML(p, sec) {
   if (!p) return '<div class="cell empty"></div>';
   const svg = p.svg ? `<div class="p-svg">${p.svg}</div>` : '';
-  return `<div class="cell">
-      <div class="p-head"><span class="p-num">${p.num}.</span><div class="p-prompt">${p.prompt}</div></div>
+  // sec: this row starts a skill somewhere, so BOTH its cells hold the label
+  // line — blank where no skill starts — and the two prompts stay level.
+  const label = sec === undefined ? '' : `<div class="c-sec">${esc(sec)}</div>`;
+  return `<div class="cell" data-sec="${esc(p.sec || '')}">${label}
+      <div class="p-head"><span class="p-num">${p.num}.</span><div class="p-prompt">${paperMath(p.prompt)}</div></div>
       ${svg}
     </div>`;
 }
@@ -95,22 +133,30 @@ function buildSheetHTML(sheet) {
   const heading = sheet.heading || title;
   const kicker = sheet.heading && sheet.heading !== title ? title : '';
 
-  let num = 1;
+  // Problems run 1..n down the two columns WITHOUT a break between skills: a
+  // skill's name sits over its first problem, in whichever column that falls.
+  // A full-width heading per skill left a blank half-row after every skill
+  // with an odd number of problems (owner's pack: #1 alone, then #4 alone).
   let poolHTML = '';
   let keyHTML = '';
   const labelled = groups.filter(g => g.problems && g.problems.length);
-  for (const g of labelled) {
-    if (labelled.length > 1 && g.label) {
-      poolHTML += `<div class="item sec">${esc(g.label)}</div>`;
+  const flat = [];
+  labelled.forEach((g, gi) => {
+    for (const p of g.problems) {
+      flat.push({ ...p, num: flat.length + 1, g: gi, sec: labelled.length > 1 && g.label ? g.label : '' });
     }
-    const numbered = g.problems.map(p => ({ ...p, num: num++ }));
-    for (let i = 0; i < numbered.length; i += 2) {
-      const pair = [numbered[i], numbered[i + 1]];
-      poolHTML += `<div class="item row" data-nums="${pair.filter(Boolean).map(p => p.num).join(',')}">${cellHTML(pair[0])}${cellHTML(pair[1])}</div>`;
-    }
-    for (const p of numbered) {
-      keyHTML += `<div class="ak-item" data-num="${p.num}"><span class="ak-num">${p.num}.</span><span class="ak-answer">${p.answer}</span></div>`;
-    }
+  });
+  const starts = i => !!flat[i] && !!flat[i].sec && (i === 0 || flat[i - 1].g !== flat[i].g);
+  for (let i = 0; i < flat.length; i += 2) {
+    const pair = [flat[i], flat[i + 1]];
+    const labels = starts(i) || starts(i + 1);
+    const sec = k => (labels ? (starts(i + k) ? flat[i + k].sec : '') : undefined);
+    // A skill that starts a row gets the rule above it, as a heading did.
+    const cls = `item row${starts(i) && i > 0 ? ' brk' : ''}`;
+    poolHTML += `<div class="${cls}" data-g="${pair[0].g}" data-nums="${pair.filter(Boolean).map(p => p.num).join(',')}">${cellHTML(pair[0], sec(0))}${cellHTML(pair[1], sec(1))}</div>`;
+  }
+  for (const p of flat) {
+    keyHTML += `<div class="ak-item" data-num="${p.num}"><span class="ak-num">${p.num}.</span><span class="ak-answer">${paperMath(p.answer)}</span></div>`;
   }
 
   const qr = qrDataURI ? `<img class="qr" src="${qrDataURI}" alt="">` : '';
@@ -169,11 +215,8 @@ function buildSheetHTML(sheet) {
     .cols::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid #000; }
     .row { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.44in; align-content: start; }
     .cell { min-width: 0; padding-top: 2px; }
-    .sec {
-      position: relative; z-index: 1; background: #fff;
-      font-weight: 700; font-size: 14px; padding: 4px 0 8px;
-    }
-    .cols > .sec:not(:first-child) { border-top: 1px solid #000; padding-top: 8px; }
+    .c-sec { font-weight: 700; font-size: 14px; min-height: 20px; margin-bottom: 8px; }
+    .cols > .row.brk:not(:first-child) { border-top: 1px solid #000; padding-top: 8px; }
 
     .p-head { display: flex; gap: 7px; align-items: baseline; }
     .p-num { font-weight: 700; flex: none; min-width: 20px; }
@@ -289,12 +332,9 @@ function layoutScript(cfg) {
     var room = [first.querySelector('.cols').clientHeight];
     while (room.length < MAX_PAGES) room.push(second.querySelector('.cols').clientHeight);
     var probe = first.querySelector('.cols');
-    var g = 0;
     var items = [].slice.call(pool.children).map(function (el) {
       probe.appendChild(el);
-      var sec = el.classList.contains('sec');
-      if (sec) g++;
-      return { el: el, sec: sec, g: g, h: Math.ceil(el.getBoundingClientRect().height) };
+      return { el: el, sec: false, g: +el.getAttribute('data-g') || 0, h: Math.ceil(el.getBoundingClientRect().height) };
     });
     items.forEach(function (it) { it.el.remove(); });
     second.remove();
@@ -363,8 +403,26 @@ function layoutScript(cfg) {
       var k = document.querySelector('.ak-item[data-num="' + num + '"]');
       if (k) k.remove();
     });
-    // What is left is numbered 1..n again, on the sheet and in the key alike.
+    // What is left is numbered 1..n again, on the sheet and in the key alike —
+    // and labelled again: a dropped row may have held the next skill's name.
     if (dropped.length) {
+      var last = null;
+      [].forEach.call(document.querySelectorAll('.sheet .row'), function (row) {
+        var cells = [].slice.call(row.querySelectorAll('.cell:not(.empty)'));
+        var names = cells.map(function (c) {
+          var s = c.getAttribute('data-sec') || '';
+          var name = s && s !== last ? s : '';
+          last = s;
+          return name;
+        });
+        var any = names.some(Boolean);
+        cells.forEach(function (c, i) {
+          var slot = c.querySelector('.c-sec');
+          if (!any) { if (slot) slot.textContent = ''; return; }
+          if (!slot) { slot = document.createElement('div'); slot.className = 'c-sec'; c.insertBefore(slot, c.firstChild); }
+          slot.textContent = names[i];
+        });
+      });
       [].forEach.call(document.querySelectorAll('.sheet .p-num'), function (el, i) { el.textContent = (i + 1) + '.'; });
       [].forEach.call(document.querySelectorAll('.ak-item .ak-num'), function (el, i) { el.textContent = (i + 1) + '.'; });
     }
@@ -383,4 +441,4 @@ function layoutScript(cfg) {
 }
 /* eslint-enable no-undef */
 
-module.exports = { buildSheetHTML, forPaper, openAnswer, WORK, MAX_PAGES };
+module.exports = { buildSheetHTML, forPaper, openAnswer, paperMath, WORK, MAX_PAGES };
