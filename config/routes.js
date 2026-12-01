@@ -125,6 +125,7 @@ const nudgeRoutes = require('../routes/nudges');
 // masteryChat: REMOVED — mastery mode consolidated into /api/chat with { mastery: true }
 const reviewRoutes = require('../routes/review');
 const teacherResourceRoutes = require('../routes/teacherResources');
+const classImageRoutes = require('../routes/classImage');
 const settingsRoutes = require('../routes/settings');
 const emailRoutes = require('../routes/email');
 const gradeWorkRoutes = require('../routes/gradeWork');
@@ -345,6 +346,7 @@ function registerRoutes(app, { authLimiter, signupLimiter }) {
   app.use('/api/avatars', isAuthenticated, avatarRoutes);
   app.use('/api/avatar', isAuthenticated, avatarRoutes);
   app.use('/api/cosmetics', isAuthenticated, cosmeticsRoutes);
+  app.use('/api/class-image', isAuthenticated, classImageRoutes); // class pictures (teacher/admin write, enrolled students read)
 
   // Public API routes (no auth required)
   app.use('/api/waitlist', waitlistRoutes);

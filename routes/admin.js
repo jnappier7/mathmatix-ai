@@ -13,6 +13,7 @@ const router = express.Router();
 const User = require('../models/user');
 const Conversation = require('../models/conversation');
 const EnrollmentCode = require('../models/enrollmentCode');
+const { applyClassDetails, classLook, reassignClassTeacher } = require('../utils/classDetails');
 const { isAdmin } = require('../middleware/auth');
 const { canonicalSkillId } = require('../utils/skillCanonicalizer');
 const { decodeMasteryKey, getSkillMasteryEntry, setSkillMasteryEntry } = require('../utils/masteryGuard');
@@ -693,7 +694,7 @@ router.get('/enrollment-codes', isAdmin, async (req, res) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    res.json(codes);
+    res.json(codes.map((c) => ({ ...c, image: undefined, ...classLook(c) })));
   } catch (err) {
     console.error('Error fetching enrollment codes:', err);
     res.status(500).json({ message: 'Server error fetching enrollment codes.' });
@@ -782,7 +783,7 @@ router.post('/enrollment-codes', isAdmin, async (req, res) => {
 router.patch('/enrollment-codes/:codeId', isAdmin, async (req, res) => {
   try {
     const { codeId } = req.params;
-    const { isActive, archived, className, description, expiresAt, maxUses } = req.body;
+    const { isActive, archived, expiresAt, maxUses, teacherId } = req.body;
 
     const code = await EnrollmentCode.findById(codeId);
     if (!code) {
@@ -793,8 +794,23 @@ router.patch('/enrollment-codes/:codeId', isAdmin, async (req, res) => {
     if (typeof isActive === 'boolean') code.isActive = isActive;
     // Archive / restore: the same switch a teacher has (routes/teacher.js PATCH /classes/:codeId)
     if (typeof archived === 'boolean') { code.isActive = !archived; code.archivedAt = archived ? new Date() : null; }
-    if (className) code.className = className;
-    if (description !== undefined) code.description = description;
+    // Name, period, grade level, course, description, color — one set of rules for the
+    // admin and the teacher (utils/classDetails.js).
+    applyClassDetails(code, req.body);
+
+    // Reassign the class to another teacher. The enrolled students' primary teacher follows,
+    // except for students still in another of the old teacher's classes.
+    let movedStudents = 0;
+    if (teacherId !== undefined && String(teacherId) !== String(code.teacherId)) {
+      if (!mongoose.Types.ObjectId.isValid(teacherId)) {
+        return res.status(400).json({ message: 'Invalid teacher id.' });
+      }
+      const newTeacher = await User.findOne({ _id: teacherId, ...anyRole('teacher') }, 'email').lean();
+      if (!newTeacher) return res.status(404).json({ message: 'Teacher not found.' });
+      const from = code.teacherId;
+      ({ movedStudents } = await reassignClassTeacher(code, newTeacher._id));
+      console.log(`[ADMIN] Class ${code.code} reassigned ${from} → ${newTeacher._id} (${movedStudents} students moved) by admin ${req.user.email}`);
+    }
     if (expiresAt !== undefined) code.expiresAt = expiresAt ? new Date(expiresAt) : null;
     if (maxUses !== undefined) code.maxUses = maxUses;
 
@@ -803,7 +819,8 @@ router.patch('/enrollment-codes/:codeId', isAdmin, async (req, res) => {
     res.json({
       success: true,
       message: 'Enrollment code updated successfully!',
-      enrollmentCode: code
+      movedStudents,
+      enrollmentCode: { ...code.toObject(), image: undefined, ...classLook(code) }
     });
 
   } catch (err) {

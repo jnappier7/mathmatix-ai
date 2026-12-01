@@ -2840,6 +2840,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     }
 
+    /** Edit a class's details and look in its card (shared form: js/class-editor.js). */
+    function editClass(cls, card) {
+        if (card.querySelector('.mm-class-editor')) return;
+        const repaint = () => { fetchClasses(); fetchClassesForGrouping(); };
+        const form = window.MMClassEditor.open({
+            cls,
+            saveUrl: `/api/teacher/classes/${encodeURIComponent(cls._id)}`,
+            onCancel: () => form.remove(),
+            onSaved: (saved) => {
+                showToast(`Saved "${saved.className || cls.className}".`, 'success');
+                repaint();
+            },
+        });
+        card.querySelector('.class-card-header').after(form);
+        form.querySelector('[data-field="className"]').focus();
+    }
+
     function classCard(cls) {
         {
             const card = document.createElement('div');
@@ -2855,18 +2872,17 @@ document.addEventListener("DOMContentLoaded", async () => {
                     : '<span style="background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;">Inactive</span>';
             const archived = cls.isActive === false;
             const actBtn = (act, label, color) => `<button type="button" data-class-act="${act}" title="${label} this class" style="background: none; border: 1px solid ${color}; color: ${color}; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;">${label}</button>`;
-            const actions = `<div class="class-actions" style="display: flex; gap: 6px;">${archived ? actBtn('restore', 'Restore', '#2563eb') : actBtn('archive', 'Archive', '#6b7280')}${cls.studentCount === 0 ? actBtn('delete', 'Delete', '#b91c1c') : ''}</div>`;
+            const actions = `<div class="class-actions" style="display: flex; gap: 6px;">${actBtn('edit', 'Edit', '#2563eb')}${archived ? actBtn('restore', 'Restore', '#2563eb') : actBtn('archive', 'Archive', '#6b7280')}${cls.studentCount === 0 ? actBtn('delete', 'Delete', '#b91c1c') : ''}</div>`;
 
             card.innerHTML = `
                 <div style="padding: 18px 20px; display: flex; align-items: center; justify-content: space-between; cursor: pointer;" class="class-card-header" data-code-id="${cls._id}">
                     <div style="display: flex; align-items: center; gap: 14px;">
-                        <div style="width: 44px; height: 44px; border-radius: 10px; background: linear-gradient(135deg, #667eea, #764ba2); display: flex; align-items: center; justify-content: center;">
-                            <i class="fas fa-chalkboard-teacher" style="color: white; font-size: 18px;"></i>
-                        </div>
+                        ${window.MMClassEditor.tile(cls, 44)}
                         <div>
                             <div style="font-weight: 600; font-size: 16px; color: #2c3e50;">${escapeHtml(cls.className)} ${statusBadge}</div>
                             <div style="font-size: 13px; color: #888; margin-top: 2px;">
                                 Code: <strong style="font-family: monospace; color: #667eea;">${escapeHtml(cls.code)}</strong>
+                                ${cls.period ? ` · Period ${escapeHtml(cls.period)}` : ''}
                                 ${cls.gradeLevel ? ` · Grade ${escapeHtml(cls.gradeLevel)}` : ''}
                                 ${cls.mathCourse ? ` · ${escapeHtml(cls.mathCourse)}` : ''}
                             </div>
@@ -2895,7 +2911,11 @@ document.addEventListener("DOMContentLoaded", async () => {
             header.addEventListener('click', () => toggleClassStudents(cls._id, card));
             // the action buttons sit in the header: they must not toggle it
             card.querySelectorAll('[data-class-act]').forEach(b => {
-                b.addEventListener('click', (e) => { e.stopPropagation(); classAction(b.dataset.classAct, cls); });
+                b.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (b.dataset.classAct === 'edit') editClass(cls, card);
+                    else classAction(b.dataset.classAct, cls);
+                });
             });
 
             return card;

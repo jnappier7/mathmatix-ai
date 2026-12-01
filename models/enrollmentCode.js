@@ -68,6 +68,21 @@ const enrollmentCodeSchema = new Schema({
     maxlength: 20
   },
 
+  // How the class looks on the teacher's cards, the admin list and the student's My Class
+  // panel: an accent color and/or a small picture. The picture is a 512px WebP we encoded
+  // ourselves (routes/classImage.js); its bytes are select:false so no list query drags them.
+  color: {
+    type: String,
+    trim: true,
+    lowercase: true,
+    match: /^#[0-9a-f]{6}$/
+  },
+  image: {
+    data: { type: Buffer, select: false },
+    contentType: { type: String },
+    updatedAt: { type: Date }
+  },
+
   // Math course for the class (helps with defaults)
   mathCourse: {
     type: String,

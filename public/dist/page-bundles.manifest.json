@@ -161,7 +161,7 @@
     ],
     "js": [
       {
-        "src": "/dist/js/admin-js0.ad112fea.js",
+        "src": "/dist/js/admin-js0.8d85ac65.js",
         "files": [
           "/js/analyticsCharts.js",
           "/js/admin-analytics.js",
@@ -176,6 +176,7 @@
           "/js/teacher-transcripts.js",
           "/js/admin-transcript-flags.js",
           "/js/admin-bulk-email.js",
+          "/js/class-editor.js",
           "/js/admin-manage-classes.js",
           "/js/guided-tour.js?v=20260728",
           "/js/sessionManager.js"
@@ -286,7 +287,7 @@
         ]
       },
       {
-        "src": "/dist/js/teacher-js2.fc98644d.js",
+        "src": "/dist/js/teacher-js2.5f579b82.js",
         "files": [
           "/js/idle-dialog.js",
           "/js/auto-logout.js",
@@ -297,6 +298,7 @@
           "/js/teacher-home.js",
           "/js/test-prep-report.js",
           "/js/teacher-testprep.js",
+          "/js/class-editor.js",
           "/js/teacher-dashboard.js?v=2.3",
           "/js/teacher-transcripts.js",
           "/js/teacher-curriculum.js",
