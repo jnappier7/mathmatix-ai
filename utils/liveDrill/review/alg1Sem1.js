@@ -18,13 +18,14 @@
  * quotient of 7 less than a number" (Q3), two brackets to distribute (Q4), k|x − a| − |y| (Q5), a
  * proportion of binomials (Q11), the vertical line test (Q17), slope read off a graph (Q21), a
  * prediction from two data points (Q31), solve-then-graph (Q43), the shaded half-plane's inequality
- * (Q49), and which ordered pair is a solution (Q50). Not here: Q23 and Q46's "which GRAPH shows it" —
- * a play's choices are text, so those are asked as the described graph instead.
+ * (Q49), and which ordered pair is a solution (Q50). The "which GRAPH shows it" questions (Q23 the
+ * line, Q43 the solved inequality, Q46 the "or" compound) have PICTURES for choices, as the exam does
+ * (kit.lineGraph / kit.numberLine).
  *
  * Scored on the Test Prep clocks (engine.js `scoring: 'prep'`): an exam question is not a
  * six-second move.
  */
-const { adopt, weighted, int, pick, sample, makeBank, mc, esc, frac, slopeIntercept } = require('../prep/kit');
+const { adopt, weighted, int, pick, sample, makeBank, mc, esc, frac, slopeIntercept, lineGraph, numberLine } = require('../prep/kit');
 const { table: xyTable, plane, fr } = require('./alg2Kit');
 
 const BOOKS = {
@@ -262,15 +263,38 @@ T.predictLinear = { book: 'm5', make(rand) {
     tell: `rate of change = (${y(x2)} − ${y(s.x1)}) ÷ (${x2} − ${s.x1}) = ${num(s.m)} per unit. From ${x2} to ${x3} is ${x3 - x2} more: ${y(x2)} ${s.m < 0 ? M : '+'} ${Math.abs(s.m) * (x3 - x2)} = ${y(x3)}.` };
 } };
 
-/** Q43: solve, then pick the graph (described the way the Module 6 bank describes one) */
+/** Q23: which graph shows y = (p/q)x + b — four pictures: the line, its slope upside down, its slope negated, its intercept negated */
+T.whichGraphLine = { book: 'm4', make(rand) {
+  const [p, q] = pick(rand, [[1, 3], [-1, 3], [2, 3], [-2, 3], [3, 2], [-3, 2], [1, 2], [-1, 2], [2, 1], [-2, 1], [3, 1], [-3, 1]]); const b = pick(rand, [-3, -2, -1, 1, 2, 3]);
+  const recip = [q * Math.sign(p), Math.abs(p)]; // the slope upside down, same direction
+  return { ask: 'Which graph shows the line?', prompt: `${slopeIntercept(p, q, b)} <span style="display:block;font-size:.55em;opacity:.7">(each grid square is 1 unit)</span>`,
+    choices: [lineGraph(p, q, b), lineGraph(recip[0], recip[1], b), lineGraph(-p, q, b), lineGraph(p, q, -b)], answer: 0,
+    say: `the line through (0, ${num(b)}) that ${p < 0 ? 'falls' : 'rises'} ${Math.abs(p)} for every ${q} to the right`,
+    tell: `start at the y-intercept, (0, ${num(b)}); the slope ${frac(p, q)} is rise over run — ${p < 0 ? 'down' : 'up'} ${Math.abs(p)}, right ${q}. The other graphs have the slope upside down, its sign flipped, or the intercept on the wrong side.` };
+} };
+
+/** Q43: solve, then pick the graph — four pictures: open or closed, left or right */
 T.solveThenGraph = { book: 'm6', make(rand) {
-  const a = -int(rand, 2, 5); const n = int(rand, -6, 6); const b = int(rand, -6, 6); if (b === 0 || n + b === 0) return T.solveThenGraph.make(rand);
+  const a = -int(rand, 2, 5); const n = int(rand, -5, 5); const b = int(rand, -6, 6); if (b === 0 || n + b === 0) return T.solveThenGraph.make(rand);
   const k = pick(rand, ['lt', 'le', 'gt', 'ge']); const SYM = { lt: LT, le: LE, gt: GT, ge: GE }; const flip = { lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' };
-  const graph = (kk, at) => `${kk === 'le' || kk === 'ge' ? 'CLOSED' : 'OPEN'} circle at ${num(at)}, shaded ${kk === 'lt' || kk === 'le' ? 'LEFT' : 'RIGHT'}`;
-  const toggle = { lt: 'le', le: 'lt', gt: 'ge', ge: 'gt' }; const sol = flip[k]; // dividing by the negative a flips it
+  const sol = flip[k]; // dividing by the negative a flips it
+  const closed = sol === 'le' || sol === 'ge'; const left = sol === 'lt' || sol === 'le';
+  const pic = (c, l) => numberLine([{ at: n, closed: c, dir: l ? 'left' : 'right' }]);
   return { ask: 'Which graph shows the solution?', prompt: `${num(a)}(x ${b < 0 ? M : '+'} ${Math.abs(b)}) ${SYM[k]} ${num(a * (n + b))}`,
-    ...mc(rand, graph(sol, n), [graph(k, n), graph(toggle[sol], n), graph(sol, n + 2 * b), graph(k, -n)]),
-    tell: `divide by ${num(a)} and FLIP: x ${b < 0 ? M : '+'} ${Math.abs(b)} ${SYM[sol]} ${num(n + b)}, so x ${SYM[sol]} ${num(n)}. ${sol === 'le' || sol === 'ge' ? '"Or equal to" is a closed circle' : 'A strict symbol is an open circle'}.` };
+    choices: [pic(closed, left), pic(closed, !left), pic(!closed, left), pic(!closed, !left)], answer: 0,
+    say: `${closed ? 'CLOSED' : 'OPEN'} circle at ${num(n)}, shaded ${left ? 'LEFT' : 'RIGHT'}`,
+    tell: `divide by ${num(a)} and FLIP: x ${b < 0 ? M : '+'} ${Math.abs(b)} ${SYM[sol]} ${num(n + b)}, so x ${SYM[sol]} ${num(n)}. ${closed ? '"Or equal to" is a closed circle' : 'A strict symbol is an open circle'}.` };
+} };
+
+/** Q46: an "or" compound inequality — four pictures: the two rays with each circle open or closed */
+T.whichGraphCompound = { book: 'm6', make(rand) {
+  const lo = int(rand, -6, -1); const hi = int(rand, 1, 6); const a = int(rand, 2, 4); const b = int(rand, 1, 9); const c = int(rand, 2, 4); const d = int(rand, 1, 9);
+  const cl = rand() < 0.5; const ch = rand() < 0.5; // closed at lo / at hi
+  const pic = (x, y) => numberLine([{ at: lo, closed: x, dir: 'left' }, { at: hi, closed: y, dir: 'right' }]);
+  return { ask: 'Which graph shows the solution?', prompt: `${lin(a, b)} ${cl ? LE : LT} ${num(a * lo + b)} or ${lin(c, -d)} ${ch ? GE : GT} ${num(c * hi - d)}`,
+    choices: [pic(cl, ch), pic(!cl, ch), pic(cl, !ch), pic(!cl, !ch)], answer: 0,
+    say: `${cl ? 'CLOSED' : 'OPEN'} circle at ${num(lo)} shaded LEFT, ${ch ? 'CLOSED' : 'OPEN'} circle at ${num(hi)} shaded RIGHT`,
+    tell: `solve each part: x ${cl ? LE : LT} ${num(lo)} or x ${ch ? GE : GT} ${num(hi)}. "Or" keeps both rays; a circle is closed only where the symbol has "or equal to".` };
 } };
 
 /** Q49: the inequality a shaded half-plane shows */

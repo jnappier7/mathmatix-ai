@@ -12,9 +12,14 @@
  * (Q5), the supplement/complement story (Q8), what else is needed for ASA/SAS/AAS (Q46), and the
  * largest angle of a triangle (Q40).
  *
+ * The practice exam has no question whose CHOICES are pictures — its figures are all in the question.
+ * Three of those are also asked the other way round here, with four pictures to choose from
+ * (kit.transversalFig / shapeGraph / triangleFig): which diagram marks the named angle pair (Q22),
+ * which graph shows the named transformation (Q38), which triangle is the named kind (Q39).
+ *
  * Scored on the Test Prep clocks (engine.js `scoring: 'prep'`).
  */
-const { adopt, weighted, int, pick, sample, makeBank, mc } = require('../prep/kit');
+const { adopt, weighted, int, pick, sample, makeBank, mc, shapeGraph, triangleFig, transversalFig } = require('../prep/kit');
 
 const BOOKS = {
   all: { name: 'Whole Exam', ch: 'Sem 1', blurb: 'Basics, reasoning and proofs, parallel and perpendicular lines, transformations, congruent triangles — the whole first semester, mixed.' },
@@ -214,6 +219,58 @@ T.hypothesisConclusion = { book: 'ch2', make(rand) {
   const [, p, q] = pick(rand, COND); const want = pick(rand, ['hypothesis', 'conclusion']);
   return { ask: `What is the ${want} of the conditional?`, prompt: ifThen(p, q), ...mc(rand, cap(want === 'hypothesis' ? p : q), [cap(want === 'hypothesis' ? q : p), ifThen(q, p), ifThen(p, q)]),
     tell: `the hypothesis follows "if" and the conclusion follows "then": ${want} = "${want === 'hypothesis' ? p : q}".` };
+} };
+
+// ------------------------------------------------------------------ pictures for choices
+/** Q22, turned around: which diagram marks a pair of … angles (numbered 1 2 / 3 4 over 5 6 / 7 8, as the book does) */
+const PAIRS = {
+  'corresponding angles': [[1, 5], [2, 6], [3, 7], [4, 8]], 'alternate interior angles': [[3, 6], [4, 5]], 'alternate exterior angles': [[1, 8], [2, 7]],
+  'consecutive interior angles': [[3, 5], [4, 6]], 'vertical angles': [[1, 4], [2, 3], [5, 8], [6, 7]],
+};
+const PAIR_WHY = {
+  'corresponding angles': 'the same corner at each crossing', 'alternate interior angles': 'BETWEEN the parallel lines, on OPPOSITE sides of the transversal', 'alternate exterior angles': 'OUTSIDE the parallel lines, on OPPOSITE sides of the transversal',
+  'consecutive interior angles': 'BETWEEN the parallel lines, on the SAME side of the transversal', 'vertical angles': 'across from each other at ONE crossing',
+};
+T.whichDiagramPair = { book: 'ch3', make(rand) {
+  const kinds = Object.keys(PAIRS); const kind = pick(rand, kinds.filter((k) => k !== 'vertical angles')); const others = sample(rand, kinds.filter((k) => k !== kind), 3);
+  const pic = (k) => transversalFig(pick(rand, PAIRS[k]), `two parallel lines and a transversal with a pair of ${k} shaded`);
+  return { ask: `Which diagram shades a pair of ${kind.toUpperCase()}?`, prompt: 'Two parallel lines are cut by a transversal.', choices: [pic(kind), ...others.map(pic)], answer: 0,
+    say: `the pair ${PAIR_WHY[kind].replace(/[A-Z]{2,}/g, (w) => w.toLowerCase())}`, tell: `${kind} are ${PAIR_WHY[kind]}.` };
+} };
+
+/** Q38, turned around: which graph shows △ABC after the named transformation */
+const MOVES = [
+  { name: 'a reflection in the x-axis', f: ([x, y]) => [x, -y], why: '(x, y) → (x, −y): the triangle flips over the x-axis' },
+  { name: 'a reflection in the y-axis', f: ([x, y]) => [-x, y], why: '(x, y) → (−x, y): the triangle flips over the y-axis' },
+  { name: 'a 180° rotation about the origin', f: ([x, y]) => [-x, -y], why: '(x, y) → (−x, −y): both signs change' },
+  { name: 'a 90° counterclockwise rotation about the origin', f: ([x, y]) => [-y, x], why: '(x, y) → (−y, x)' },
+  { name: 'a 90° clockwise rotation about the origin', f: ([x, y]) => [y, -x], why: '(x, y) → (y, −x)' },
+  { name: 'the translation (x, y) → (x − 6, y)', f: ([x, y]) => [x - 6, y], why: 'every point slides 6 left — a slide never flips or turns the triangle' },
+  { name: 'the translation (x, y) → (x, y − 6)', f: ([x, y]) => [x, y - 6], why: 'every point slides 6 down — a slide never flips or turns the triangle' },
+];
+T.whichGraphTransformation = { book: 'ch4', make(rand) {
+  const ABC = pick(rand, [[[1, 1], [5, 2], [2, 4]], [[1, 2], [4, 1], [2, 5]], [[2, 1], [5, 3], [1, 4]], [[1, 1], [4, 1], [2, 5]], [[1, 3], [5, 1], [4, 5]]]);
+  const [move, ...wrong] = sample(rand, MOVES, 4);
+  const pic = (m) => shapeGraph([{ pts: ABC, names: ['A', 'B', 'C'] }, { pts: ABC.map(m.f), names: ['A′', 'B′', 'C′'], image: true }], `triangle ABC and its image under ${m.name}`);
+  const at = (v) => `(${num(v[0])}, ${num(v[1])})`;
+  return { ask: `Which graph shows △ABC and its image after ${move.name}?`, prompt: `A${at(ABC[0])}, B${at(ABC[1])}, C${at(ABC[2])} <span style="display:block;font-size:.55em;opacity:.7">(each grid square is 1 unit)</span>`,
+    choices: [pic(move), ...wrong.map(pic)], answer: 0, say: `the graph with A′${at(move.f(ABC[0]))}`,
+    tell: `${move.why}. A${at(ABC[0])} → A′${at(move.f(ABC[0]))}, B${at(ABC[1])} → B′${at(move.f(ABC[1]))}, C${at(ABC[2])} → C′${at(move.f(ABC[2]))}.` };
+} };
+
+/** Q39, turned around: which triangle is the named kind — angle measures written in, a tick on each congruent side */
+const TRIANGLES = {
+  'acute scalene': [[50, 60, 70], [40, 65, 75], [55, 45, 80]], 'right scalene': [[90, 30, 60], [90, 35, 55], [90, 25, 65]], 'obtuse scalene': [[110, 30, 40], [100, 35, 45], [120, 25, 35]],
+  'acute isosceles': [[70, 70, 40], [50, 50, 80], [75, 75, 30]], 'right isosceles': [[90, 45, 45]], 'obtuse isosceles': [[100, 40, 40], [120, 30, 30], [110, 35, 35]], equilateral: [[60, 60, 60]],
+};
+T.whichTriangle = { book: 'ch5', make(rand) {
+  const kinds = Object.keys(TRIANGLES); const kind = pick(rand, kinds); const others = sample(rand, kinds.filter((k) => k !== kind), 3);
+  // any angle may sit at any corner, except that an obtuse one stays on the base (at the top it would flatten the picture)
+  const pic = (k) => { const set = pick(rand, TRIANGLES[k]); let ang = sample(rand, set, 3); if (ang[2] > 90) ang = [ang[2], ang[1], ang[0]]; return [triangleFig(ang, `a triangle with angles ${ang.join('°, ')}°`), set]; };
+  const [right, set] = pic(kind); const big = Math.max(...set); const same = new Set(set).size;
+  return { ask: `Which triangle is ${kind === 'equilateral' ? 'EQUILATERAL' : kind.toUpperCase()}?`, prompt: 'Classify by the angles and by the sides.', choices: [right, ...others.map((k) => pic(k)[0])], answer: 0,
+    say: `the triangle with angles ${[...set].sort((x, y) => x - y).join('°, ')}°`,
+    tell: `by angles: ${big === 90 ? 'one right angle — right' : big > 90 ? `one angle over 90° (${big}°) — obtuse` : 'all three under 90° — acute'}. By sides: ${same === 3 ? 'no two angles match, so no two sides do — scalene' : same === 2 ? 'two equal angles sit across from two congruent sides (the ticks) — isosceles' : 'all three angles are 60°, so all three sides match — equilateral'}.` };
 } };
 
 // ------------------------------------------------------------------ Chapter 5: the exam's own

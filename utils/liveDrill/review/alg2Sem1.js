@@ -13,9 +13,12 @@
  * Wrong choices are the exam's own: the signs flipped, the constants swapped, the cube of the
  * binomial, the right factors left unfinished when the directions say "completely".
  *
+ * Two questions have PICTURES for choices (kit.curveGraph): which graph is the parent function (P18,
+ * the exam's own picture question) and which graph is the transformed parabola (P31 turned around).
+ *
  * Scored on the Test Prep clocks (engine.js `scoring: 'prep'`).
  */
-const { adopt, weighted, int, pick, makeBank, mc, gcd } = require('../prep/kit');
+const { adopt, weighted, int, pick, sample, makeBank, mc, gcd, curveGraph } = require('../prep/kit');
 
 const BOOKS = {
   all: { name: 'Whole Exam', ch: 'Sem 1', blurb: 'Systems, function algebra, graphs and inverses, quadratics, factoring — the whole first semester, mixed.' },
@@ -67,6 +70,38 @@ T.kickModel = { book: 'quads', make(rand) {
   return { ask: 'Which equation models its height h after t seconds?', prompt: `A football is kicked from the ground and reaches its maximum height of ${H} feet after ${Tm} second${Tm === 1 ? '' : 's'}.`,
     ...mc(rand, eq(-16, M, H), [eq(-16, '+', H), eq(16, M, H), eq(-32, M, H), eq(-16, M, Tm)]),
     tell: `the vertex is (${Tm}, ${H}): h = a(t − ${Tm})² + ${H}. It starts on the ground, so h(0) = 0: a(${Tm})² + ${H} = 0 → a = −16. It opens DOWN — a maximum.` };
+} };
+
+// ------------------------------------------------------------------ pictures for choices
+/** P18: which graph shows the parent function — four curves on the same grid */
+const PARENT_PICS = [
+  { key: 'identity', eq: 'x', name: 'the line through the origin', f: (x) => x, dots: [[-1, -1], [0, 0], [1, 1]] },
+  { key: 'square', eq: `x${sup(2)}`, name: 'the U-shaped parabola', f: (x) => x * x, dots: [[-1, 1], [0, 0], [1, 1]] },
+  { key: 'cubic', eq: `x${sup(3)}`, name: 'the steep S-curve — flat at the origin, then climbing fast', f: (x) => x ** 3, dots: [[-1, -1], [0, 0], [1, 1]] },
+  { key: 'sqrt', eq: '√x', name: 'the half-curve that STARTS at the origin and goes right', f: (x) => Math.sqrt(x), from: 0, dots: [[0, 0], [1, 1], [4, 2]] },
+  { key: 'cbrt', eq: '∛x', name: 'the S-curve lying on its side — steep at the origin, then flattening', f: (x) => Math.cbrt(x), dots: [[-1, -1], [0, 0], [1, 1]] },
+  { key: 'abs', eq: '|x|', name: 'the V', f: (x) => Math.abs(x), dots: [[-1, 1], [0, 0], [1, 1]] },
+  { key: 'recip', eq: '1/x', name: 'the two-branch curve that never touches the axes', f: (x) => 1 / x, dots: [[-1, -1], [1, 1]] },
+];
+const parentPic = (p) => curveGraph(p.f, `the graph of ${p.key}: ${p.name}`, { dots: p.dots, from: p.from });
+
+T.whichGraphParent = { book: 'graphs', make(rand) {
+  const p = pick(rand, PARENT_PICS);
+  // the look-alike is always on offer: x³ beside ∛x, x² beside |x|, √x beside ∛x
+  const twin = { cubic: 'cbrt', cbrt: pick(rand, ['cubic', 'sqrt']), square: 'abs', abs: 'square', sqrt: 'cbrt', identity: 'cubic', recip: 'cubic' }[p.key];
+  const rest = sample(rand, PARENT_PICS.filter((o) => o.key !== p.key && o.key !== twin), 2);
+  return { ask: 'Which graph shows the parent function?', prompt: `y = ${p.eq} <span style="display:block;font-size:.55em;opacity:.7">(each grid square is 1 unit)</span>`,
+    choices: [parentPic(p), parentPic(PARENT_PICS.find((o) => o.key === twin)), ...rest.map(parentPic)], answer: 0, say: p.name,
+    tell: `check a point or two: ${p.dots.map(([x, y]) => `(${num(x)}, ${num(y)})`).join(', ')} are on y = ${plain(p.eq)}${p.key === 'cbrt' ? ', and so is (8, 2) — it grows slowly, where x³ shoots up' : p.key === 'cubic' ? ', and (2, 8) is already off the top — it shoots up, where ∛x flattens' : ''}.` };
+} };
+
+/** P31, turned around: which graph is g(x) = ±(x − h)² + k — the right one, h flipped, k flipped, upside down */
+T.whichGraphParabola = { book: 'quads', make(rand) {
+  const a = pick(rand, [1, -1]); const h = nz(rand, -3, 3); const k = nz(rand, -3, 3);
+  const pic = (aa, hh, kk) => curveGraph((x) => aa * (x - hh) ** 2 + kk, `a parabola opening ${aa > 0 ? 'up' : 'down'} with vertex (${num(hh)}, ${num(kk)})`, { dots: [[hh, kk], [hh + 1, kk + aa], [hh - 1, kk + aa]], R: 6, u: 14 });
+  return { ask: 'Which graph shows the function?', prompt: `g(x) = ${a < 0 ? M : ''}(x ${h < 0 ? '+' : M} ${Math.abs(h)})${sup(2)} ${k < 0 ? M : '+'} ${Math.abs(k)} <span style="display:block;font-size:.55em;opacity:.7">(each grid square is 1 unit)</span>`,
+    choices: [pic(a, h, k), pic(a, -h, k), pic(a, h, -k), pic(-a, h, k)], answer: 0, say: `the parabola opening ${a > 0 ? 'UP' : 'DOWN'} with its vertex at (${num(h)}, ${num(k)})`,
+    tell: `vertex form a(x − h)² + k: the vertex is (${num(h)}, ${num(k)}) — the sign inside flips (x ${h < 0 ? '+' : M} ${Math.abs(h)} is ${Math.abs(h)} ${h > 0 ? 'right' : 'left'}), the one outside does not (${Math.abs(k)} ${k > 0 ? 'up' : 'down'}). ${a < 0 ? 'The negative in front turns it upside down.' : 'Nothing in front, so it opens up.'}` };
 } };
 
 // ------------------------------------------------------------------ factoring (P41–50)

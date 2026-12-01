@@ -578,6 +578,9 @@ table.twoway td:first-child{text-align:left}
 }
 @media (max-width:640px){
   .choices{grid-template-columns:1fr}
+  /* picture choices (prep/kit.js lineGraph): four square graphs stay two-up, number above the picture — stacked, the fourth is off the screen */
+  .choices:has(svg.pic.sq){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .choices:has(svg.pic.sq) .ch{flex-direction:column;gap:6px;padding:8px}
   .card{grid-template-columns:minmax(0,1fr)}
   .fig{width:min(260px,100%);margin:0 auto}
   .pf{font-size:1.02rem}
