@@ -25,7 +25,10 @@ function generateDistractors(correctAnswer, prompt) {
   const answer = String(correctAnswer).trim();
 
   // Try to parse as number
-  const num = parseFloat(answer.replace(/[,$%]/g, ''));
+  // A fraction is tested BEFORE parseFloat: parseFloat('4/3') is 4, which sent
+  // every fraction key down the integer path and wrote "5 ; 6 ; 3" beside it.
+  const asFraction = /^-?\d+\s*\/\s*\d+$/.test(String(answer).trim());
+  const num = asFraction ? NaN : parseFloat(answer.replace(/[,$%]/g, ''));
 
   if (!isNaN(num)) {
     // Numeric answer - generate numeric distractors
