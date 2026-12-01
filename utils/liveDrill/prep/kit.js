@@ -141,4 +141,36 @@ function makeBank(BOOKS, TEMPLATES) {
   return { BOOKS, TEMPLATES, makePlay };
 }
 
-module.exports = { M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };
+/**
+ * Another bank's templates on THIS bank's shelves — how a semester review is built from the chapter
+ * banks instead of a second copy of them. `shelf` maps the source book to the book here (a book left
+ * out is not adopted); ids get `prefix`, because two chapters both have a "vocab" and a "classify".
+ * The template function itself is shared, so a fix in the chapter bank is a fix in the review.
+ */
+function adopt(bank, prefix, shelf) {
+  const out = {};
+  for (const [id, t] of Object.entries(bank.TEMPLATES)) {
+    if (shelf[t.book]) out[`${prefix}${id[0].toUpperCase()}${id.slice(1)}`] = { book: shelf[t.book], make: t.make };
+  }
+  return out;
+}
+
+/**
+ * A bank whose WHOLE-bank deal follows the exam's own mix instead of the template count: `weights`
+ * is questions-per-book on the practice exam. Without it a book with sixty adopted templates would
+ * crowd out one with ten, whatever the exam asks. A single book (or a list of them) deals as before.
+ */
+function weighted(bank, weights) {
+  const books = Object.keys(weights).filter((k) => bank.BOOKS[k] && weights[k] > 0);
+  const total = books.reduce((s, k) => s + weights[k], 0);
+  function makePlay(book, recentIds, rand) {
+    const keys = (Array.isArray(book) ? book : [book]).filter((k) => bank.BOOKS[k]);
+    if (keys.length && !keys.includes('all')) return bank.makePlay(book, recentIds, rand);
+    let r = rand() * total; let chosen = books[books.length - 1];
+    for (const k of books) { r -= weights[k]; if (r < 0) { chosen = k; break; } }
+    return bank.makePlay(chosen, recentIds, rand);
+  }
+  return { ...bank, makePlay, weights };
+}
+
+module.exports = { adopt, weighted, M, num, par, int, pick, shuffle, sample, choiceKey, mc, signed, coef, frac, gcd, slopeIntercept, esc, posed, proof, finish, makeBank };

@@ -172,7 +172,7 @@ function buildIndex() {
       const e = {
         drill, title: d.title, hub: h.hub, hubTitle: h.hubTitle, game: h.game,
         key: b.key, name: b.name, ch: b.ch || '', blurb: b.blurb || '',
-        whole: b.key === 'all', sections: sectionsOfLabel(b.ch), section: false,
+        whole: b.key === 'all', recap: !!d.recap, sections: sectionsOfLabel(b.ch), section: false,
         order: order++,
       };
       e.fields = fields(e);
@@ -270,6 +270,9 @@ const DRILL_WORDS = new Set(['chapter', 'ch', 'module', 'mod', 'unit']);
 /** The number a drill's title gives it: "Algebra 2 · Unit 3 Review" → "3"; a course drill has none. */
 const unitOf = (title) => (String(title).match(/\b(?:chapter|module|unit)\s+(\d+)\b/i) || [])[1] || null;
 
+/** Words that ask for a semester review itself (engine.js `recap`), not for a topic inside it. */
+const RECAP_WORDS = new Set(['semester', 'sem', 'exam', 'exams', 'final', 'finals', 'midterm']);
+
 const MAX_Q = 80;
 /** A match on the searcher's own course page goes first when it scores at least this share of the best match. */
 const HOME_SHARE = 0.5;
@@ -333,7 +336,12 @@ function search(q, opts = {}) {
   }
   const bar = HOME_SHARE * scored.reduce((m, x) => Math.max(m, x.score), 0);
   const first = (x) => (home && x.e.hub === home && x.score >= bar ? 0 : 1);
-  scored.sort((a, b) => (first(a) - first(b)) || (b.score - a.score) || (a.e.order - b.e.order));
+  // A semester review re-collects lessons that each have a drill of their own, and its strand blurbs
+  // carry every topic word of a whole module — so on a topic search it goes beneath the lessons,
+  // whatever it scored. Asked for by name ("semester exam", "final"), it ranks like anything else.
+  const wantsRecap = own.some((w) => RECAP_WORDS.has(w));
+  const tier = (x) => (x.e.recap && !wantsRecap ? 1 : 0);
+  scored.sort((a, b) => (tier(a) - tier(b)) || (first(a) - first(b)) || (b.score - a.score) || (a.e.order - b.e.order));
   return scored.slice(0, limit).map(({ e, score }) => ({
     drill: e.drill, title: e.title, hub: e.hub, hubTitle: e.hubTitle, game: e.game,
     key: e.key, name: e.name, ch: e.ch, blurb: e.blurb, score: Math.round(score * 10) / 10,
