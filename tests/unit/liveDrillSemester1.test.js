@@ -190,6 +190,71 @@ describe('Algebra 1 Semester 1 — the new templates, re-solved from the questio
   });
 });
 
+describe('Algebra 1 Semester 1 — the practice exam\'s own forms, re-solved from the question text', () => {
+  const fracs = (h) => plain(String(h).replace(/<span class="frac"><span>(.*?)<\/span><span>(.*?)<\/span><\/span>/g, '(($1)/($2))'));
+  const val = (s) => { const m = plain(s).match(/^(-?\d+)(?:\/(\d+))?$/); return Number(m[1]) / Number(m[2] || 1); };
+  test('expressions: brackets, m/n + pq², the quotient phrase, two brackets, absolute value', () => {
+    for (const p of deal(A1, 'nestedOrderOps')) { const [a, b, , c, d, , , e] = nums(promptOf(p).replace(/-/g, ' ')); expect(a * (b ** 2 * (c - d + 1) ** 2 / e)).toBe(Number(p.answer)); }
+    for (const p of deal(A1, 'evaluateFour')) { const [m, n, pp, q] = nums(askOf(p)); expect(m / n + pp * q * q).toBe(Number(p.answer)); expect(fracs(p.card)).toContain('((m)/(n)) + pq^2'); }
+    for (const p of deal(A1, 'translateQuotient')) {
+      const t = promptOf(p).match(/“(.+) the quotient of (\d+) less than a number (\w) and (\d+)”/); const k = { twice: 2, 'three times': 3, 'four times': 4, 'five times': 5 }[t[1]];
+      const at = (h, x) => Function(t[3], `return ${fracs(h).replace(/(\d)\(/g, '$1*(').replace(/(\d)([a-z])/g, '$1*$2')};`)(x);
+      const key = p.choices.find((c) => c.k === p.answer).html;
+      for (const x of [11, 20, -3]) { expect(at(key, x)).toBeCloseTo(k * ((x - +t[2]) / +t[4]), 9); }
+      for (const c of p.choices.filter((c) => c.k !== p.answer)) expect([11, 20, -3].every((x) => Math.abs(at(c.html, x) - k * ((x - +t[2]) / +t[4])) < 1e-9)).toBe(false);
+    }
+    for (const p of deal(A1, 'twoDistribute')) {
+      const m = promptOf(p).match(/^(\d+)\((.+)\) - (\d+)\((.+)\)$/); const [b, c] = linOf(m[2]); const [f, g] = linOf(m[4]); const want = [+m[1] * b - +m[3] * f, +m[1] * c - +m[3] * g];
+      expect(linOf(keyText(p))).toEqual(want); for (const w of wrongs(p)) expect(linOf(w)).not.toEqual(want);
+    }
+    for (const p of deal(A1, 'absEvaluate')) { const [x, y] = nums(askOf(p)); const m = promptOf(p).match(/^(\d+)\|x - (\d+)\| - \|y\|$/); expect(+m[1] * Math.abs(x - +m[2]) - Math.abs(y)).toBe(Number(p.answer)); }
+  });
+  test('equations and functions: the binomial proportion, the vertical line test', () => {
+    for (const p of deal(A1, 'binomialProportion')) {
+      const m = fracs(p.card).match(/\(\((\d+)\)\/\(y - (\d+)\)\) = \(\((\d+)\)\/\(y \+ (\d+)\)\)/); const y = Number(p.answer);
+      expect(y - +m[2]).not.toBe(0); expect(+m[1] / (y - +m[2])).toBeCloseTo(+m[3] / (y + +m[4]), 9);
+    }
+    const NOT = /circle|opens to the RIGHT|^A vertical line|crosses at two points/;
+    for (const p of deal(A1, 'verticalLineTest')) expect(keyText(p).startsWith('No.')).toBe(NOT.test(promptOf(p)));
+  });
+  test('lines: slope read off the graph, a prediction from two data points', () => {
+    for (const p of deal(A1, 'slopeFromGraph')) {
+      // the two marked dots, back from pixels to the grid: plane(6, 24) puts the origin at (144, 144), 24 px a unit
+      const dots = [...p.card.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((d) => [(+d[1] - 144) / 24, (144 - +d[2]) / 24]); expect(dots.length).toBe(2);
+      for (const d of dots) { expect(Number.isInteger(d[0]) && Number.isInteger(d[1])).toBe(true); expect(Math.max(Math.abs(d[0]), Math.abs(d[1]))).toBeLessThanOrEqual(6); }
+      const slope = (dots[1][1] - dots[0][1]) / (dots[1][0] - dots[0][0]); expect(val(keyText(p))).toBeCloseTo(slope, 9); for (const w of wrongs(p)) expect(val(w)).not.toBeCloseTo(slope, 9);
+    }
+    for (const p of deal(A1, 'predictLinear')) {
+      const n = nums(promptOf(p).replace(/-hour/g, ' hour')); const t = promptOf(p); const [x1, y1, x2, y2, x3] = /tacos/.test(t) ? [n[1], n[0], n[3], n[2], n[4]] : /electrician/.test(t) ? [n[1], n[0], n[3], n[2], n[4]] : [n[1], n[0], n[3], n[2], n[4]];
+      const rate = (y2 - y1) / (x2 - x1); expect(y2 + rate * (x3 - x2)).toBe(Number(p.answer)); expect(Number(p.answer)).toBeGreaterThan(0);
+    }
+  });
+  test('inequalities: solve then graph, the shaded half-plane, which pair is a solution', () => {
+    const cmp = { '<': (a, b) => a < b, '≤': (a, b) => a <= b, '>': (a, b) => a > b, '≥': (a, b) => a >= b };
+    for (const p of deal(A1, 'solveThenGraph')) {
+      const m = promptOf(p).match(/^(-\d+)\(x ([+-]) (\d+)\) (<|≤|>|≥) (-?\d+)$/); const g = keyText(p).match(/^(CLOSED|OPEN) circle at (-?\d+), shaded (LEFT|RIGHT)$/);
+      const shaded = (x) => (x === +g[2] ? g[1] === 'CLOSED' : g[3] === 'LEFT' ? x < +g[2] : x > +g[2]);
+      for (let x = -20; x <= 20; x += 0.5) expect(shaded(x)).toBe(cmp[m[4]](+m[1] * (x + (m[2] === '-' ? -1 : 1) * +m[3]), +m[5]));
+    }
+    for (const p of deal(A1, 'inequalityFromGraph')) {
+      const dots = [...p.card.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((d) => [(+d[1] - 144) / 24, (144 - +d[2]) / 24]); const slope = (dots[1][1] - dots[0][1]) / (dots[1][0] - dots[0][0]); const b = dots[0][1]; expect(dots[0][0]).toBe(0);
+      const poly = p.card.match(/<polygon points="([^"]+)"/)[1].split(' ').map((s) => s.split(',').map(Number)).map(([x, y]) => [(x - 144) / 24, (144 - y) / 24]);
+      const cx = poly.reduce((t, v) => t + v[0], 0) / poly.length; const cy = poly.reduce((t, v) => t + v[1], 0) / poly.length; const above = cy > slope * cx + b; const dashed = /stroke-dasharray/.test(p.card);
+      for (const v of poly) expect(above ? v[1] >= slope * v[0] + b - 1e-6 : v[1] <= slope * v[0] + b + 1e-6).toBe(true); // the shading never crosses the line
+      const k = keyText(p).match(/^y (<|≤|>|≥) (.+)$/); expect(k[1]).toBe(above ? (dashed ? '>' : '≥') : (dashed ? '<' : '≤'));
+      const rhs = k[2].replace(/\s/g, '').match(/^(-)?(?:\((\d+)\/(\d+)\)|(\d*))x([+-]\d+)?$/); const mm = (rhs[1] ? -1 : 1) * (rhs[2] ? +rhs[2] / +rhs[3] : rhs[4] === '' ? 1 : +rhs[4]);
+      expect(mm).toBeCloseTo(slope, 9); expect(Number(rhs[5] || 0)).toBe(b);
+    }
+    for (const p of deal(A1, 'whichPairSolves')) {
+      const m = promptOf(p).match(/^y (<|≤|>|≥) (.+)$/); const [a, b] = linOf(m[2]); const ok = (s) => { const [x, y] = nums(s); return cmp[m[1]](y, a * x + b); };
+      expect(ok(keyText(p))).toBe(true); for (const w of wrongs(p)) expect(ok(w)).toBe(false);
+    }
+  });
+  test('Whole Exam is weighted by the practice exam: 5, 8, 6, 7, 13, 11 questions of 50', () => {
+    expect(A1.weights).toEqual({ m1: 5, m2: 8, m3: 6, m4: 7, m5: 13, m6: 11 });
+  });
+});
+
 describe('Geometry Semester 1 — the new templates, re-solved from the question text', () => {
   const clauses = (s) => { const m = plain(s).match(/^If (.+), then (.+)\.$/); return m && [m[1], m[2]]; };
   test('Chapter 1: perimeter on the coordinate plane, the supplement story', () => {

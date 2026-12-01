@@ -1,7 +1,8 @@
 /**
- * Semester Exam Review: Algebra 1 — Semester 1 (Modules 1–6), built from Mr. Nappier's "Semester 1
- * Review by Module" packet and the Semester Exam Practice quiz (its figures: the perimeter triangle,
- * the single and compound number lines, the slope and shaded-half-plane graphs).
+ * Semester Exam Review: Algebra 1 — Semester 1 (Modules 1–6), built from Mr. Nappier's Semester Exam
+ * Practice quiz (50 question types, four versions of each: Q1–5 expressions, Q6–13 equations, Q14–19
+ * functions, Q20–26 slope and graphs, Q27–39 writing lines, Q40–50 inequalities) and his "Semester 1
+ * Review by Module" packet.
  *
  * The bank is the six module banks on one shelf each (kit.adopt — the same templates the Module 1–6
  * reviews and the Module 3 Test Prep deal, minus their ACT-style cumulative pages and Module 4's
@@ -12,11 +13,19 @@
  * forms, a model from a table, predicting from a line of fit, the fewest cones for a profit, the
  * compound inequality from its graph, and the absolute-value inequality with no solution.
  *
+ * And the practice exam's own forms where a module bank asks the idea another way (the block marked
+ * "the practice exam's forms"): the bracketed order of operations (Q1), m/n + pq² (Q2), "times the
+ * quotient of 7 less than a number" (Q3), two brackets to distribute (Q4), k|x − a| − |y| (Q5), a
+ * proportion of binomials (Q11), the vertical line test (Q17), slope read off a graph (Q21), a
+ * prediction from two data points (Q31), solve-then-graph (Q43), the shaded half-plane's inequality
+ * (Q49), and which ordered pair is a solution (Q50). Not here: Q23 and Q46's "which GRAPH shows it" —
+ * a play's choices are text, so those are asked as the described graph instead.
+ *
  * Scored on the Test Prep clocks (engine.js `scoring: 'prep'`): an exam question is not a
  * six-second move.
  */
-const { adopt, weighted, int, pick, makeBank, mc, esc, frac } = require('../prep/kit');
-const { table: xyTable } = require('./alg2Kit');
+const { adopt, weighted, int, pick, sample, makeBank, mc, esc, frac, slopeIntercept } = require('../prep/kit');
+const { table: xyTable, plane, fr } = require('./alg2Kit');
 
 const BOOKS = {
   all: { name: 'Whole Exam', ch: 'Sem 1', blurb: 'Expressions, equations, functions, slope and graphs, writing lines, inequalities — the whole first semester, mixed.' },
@@ -164,5 +173,138 @@ T.flipCheck = { book: 'm6', make(rand) {
     tell: `${b < 0 ? 'add' : 'subtract'} ${Math.abs(b)}: ${num(a)}x ${k[1]} ${num(a * x)}. Dividing by ${num(a)} (a negative) FLIPS the symbol: x ${k[2]} ${num(x)}.` };
 } };
 
-// the packet's sections per module
-module.exports = weighted(makeBank(BOOKS, T), { m1: 4, m2: 7, m3: 4, m4: 5, m5: 5, m6: 5 });
+// ------------------------------------------------------------------ the practice exam's forms
+const sup = (e) => `<sup>${e}</sup>`;
+const LE = esc('≤'); const GE = esc('≥');
+const TIMES = { 2: 'twice', 3: 'three times', 4: 'four times', 5: 'five times' };
+
+/** Q1: a[b²(c − d + 1)² ÷ e] */
+T.nestedOrderOps = { book: 'm1', make(rand) {
+  const a = int(rand, 2, 6); const b = int(rand, 2, 5); const inner = int(rand, 2, 4); const d = int(rand, 2, 6); const c = inner - 1 + d;
+  const prod = b * b * inner * inner; const e = pick(rand, [2, 3, 4, 5, 6, 8, 9, 10, 12, 16].filter((v) => prod % v === 0 && v < prod));
+  return { ask: 'Evaluate the expression', prompt: `${a}[${b}${sup(2)}(${c} − ${d} + 1)${sup(2)} ÷ ${e}]`, typed: (a * prod) / e,
+    tell: `innermost first: ${c} − ${d} + 1 = ${inner}. Exponents: ${b}² = ${b * b} and ${inner}² = ${inner * inner}. Then ${b * b} · ${inner * inner} = ${prod}, ÷ ${e} = ${prod / e}, and last × ${a} = ${(a * prod) / e}.` };
+} };
+
+/** Q2: m/n + pq² */
+T.evaluateFour = { book: 'm1', make(rand) {
+  const n = int(rand, 2, 8); const k = int(rand, 2, 6); const m = n * k; const p = int(rand, 2, 5); const q = int(rand, 2, 5);
+  return { ask: `Evaluate for m = ${m}, n = ${n}, p = ${p} and q = ${q}`, prompt: `${fr('m', 'n')} + pq${sup(2)}`, typed: k + p * q * q,
+    tell: `${m}/${n} = ${k}; the exponent belongs to q only: ${p} · ${q}² = ${p} · ${q * q} = ${p * q * q}. ${k} + ${p * q * q} = ${k + p * q * q}. (Squaring pq together gives ${k + (p * q) ** 2} — the usual slip.)` };
+} };
+
+/** Q3: "four times the quotient of 7 less than a number w and 3" */
+T.translateQuotient = { book: 'm1', make(rand) {
+  const k = int(rand, 2, 5); const c = int(rand, 2, 9); const d = int(rand, 2, 9); const v = pick(rand, ['w', 't', 'n', 'k']); if (c === d || k === d) return T.translateQuotient.make(rand); // k = d would make k(v/d) − c the same value as the key
+  return { ask: 'Which expression represents the phrase?', prompt: `“${TIMES[k]} the quotient of ${c} less than a number ${v} and ${d}”`,
+    ...mc(rand, `${k}(${fr(`${v} − ${c}`, d)})`, [`${k}(${fr(`${c} − ${v}`, d)})`, fr(`${k}${v} − ${c}`, d), `${k}(${fr(v, d)}) − ${c}`]),
+    tell: `"${c} less than a number" is ${v} − ${c} (not ${c} − ${v}); "the quotient of THAT and ${d}" puts all of it over ${d}; "${TIMES[k]}" multiplies the whole quotient.` };
+} };
+
+/** Q4: a(bx − c) − d(x − e) */
+T.twoDistribute = { book: 'm1', make(rand) {
+  const a = int(rand, 2, 6); const b = int(rand, 2, 5); const c = int(rand, 1, 6); const d = int(rand, 2, 6); const e = int(rand, 1, 6);
+  const X = a * b - d; const K = -a * c + d * e; if (X === 0 || K === 0 || X === 1) return T.twoDistribute.make(rand);
+  return { ask: 'Simplify the expression', prompt: `${a}(${lin(b, -c)}) − ${d}(${lin(1, -e)})`,
+    ...mc(rand, lin(X, K), [lin(X, -a * c - d * e), lin(a * b + d, K), lin(X, -a * c + e), lin(X, -a * c - e)]),
+    tell: `distribute BOTH, the minus too: ${lin(a * b, -a * c)} − ${d}x + ${d * e}. The second bracket's −${e} times −${d} is +${d * e}. Combine: ${lin(X, K)}.` };
+} };
+
+/** Q5: k|x − a| − |y| */
+T.absEvaluate = { book: 'm1', make(rand) {
+  const k = int(rand, 2, 4); const x = int(rand, 1, 6); const a = x + int(rand, 2, 7); const y = -int(rand, 2, 12); const ans = k * (a - x) + y;
+  return { ask: `Evaluate for x = ${x} and y = ${num(y)}`, prompt: `${k}|x − ${a}| − |y|`, typed: ans, ...(ans < 0 ? { neg: true } : {}),
+    tell: `|${x} − ${a}| = |${num(x - a)}| = ${a - x} and |${num(y)}| = ${-y}: ${k}(${a - x}) − ${-y} = ${num(ans)}. An absolute value comes out positive BEFORE you multiply or subtract.` };
+} };
+
+/** Q11: a/(y − b) = c/(y + d) */
+T.binomialProportion = { book: 'm2', make(rand) {
+  const u = int(rand, 1, 5); const t = int(rand, 2, 4); const a = int(rand, 2, 5); const y = int(rand, u + 1, u + 9); const b = y - u; const d = t * u - y;
+  if (d <= 0) return T.binomialProportion.make(rand);
+  return { ask: 'Solve for y', prompt: `${fr(a, `y − ${b}`)} = ${fr(a * t, `y + ${d}`)}`, typed: y,
+    tell: `cross-multiply: ${a}(y + ${d}) = ${a * t}(y − ${b}) → ${a}y + ${a * d} = ${a * t}y − ${a * t * b} → ${a * d + a * t * b} = ${a * t - a}y → y = ${y}.` };
+} };
+
+/** Q17: the vertical line test, in words */
+T.verticalLineTest = { book: 'm3', make(rand) {
+  const Y = 'Yes. Each x-value is paired with exactly one y-value.'; const N = 'No. At least one x-value is paired with two y-values.';
+  const Q = [
+    ['A circle centered at the origin.', false, 'a vertical line through the middle hits the circle twice'], ['A parabola that opens to the RIGHT.', false, 'a vertical line hits the top branch and the bottom branch'],
+    ['A vertical line.', false, 'one x-value is paired with every y-value'], ['A graph that some vertical line crosses at two points.', false, 'that is exactly what the vertical line test rules out'],
+    ['A parabola that opens UP.', true, 'every vertical line crosses it once'], ['A slanted straight line.', true, 'every vertical line crosses it once'],
+    ['A horizontal line.', true, 'a y-value may repeat; each x still has only one y'], ['A V-shaped graph that opens up.', true, 'every vertical line crosses it once'],
+  ];
+  const [g, yes, why] = pick(rand, Q);
+  return { ask: 'Does the graph represent a function?', prompt: g, choices: [yes ? Y : N, yes ? N : Y, 'Yes. The graph is one curve with no breaks.', 'No. The graph is not a straight line.'], answer: 0,
+    tell: `vertical line test — ${why}.` };
+} };
+
+/** Q21: the slope of a graphed line, two lattice points marked */
+T.slopeFromGraph = { book: 'm4', make(rand) {
+  const [p, q] = pick(rand, [[1, 3], [-1, 3], [2, 3], [-2, 3], [3, 2], [-3, 2], [1, 2], [-1, 2], [2, 1], [-2, 1], [3, 1], [-3, 1]]); const b = int(rand, -3, 3);
+  if (Math.abs(b + p) > 5) return T.slopeFromGraph.make(rand);
+  const P = plane(6, 24);
+  return { ask: 'What is the slope of the line?', prompt: 'Use the graph.', fig: P.svg(`${P.line(p / q, b)}${P.dot(0, b)}${P.dot(q, b + p)}`, 'a line on a grid'),
+    ...mc(rand, frac(p, q), [frac(q, p), frac(-p, q), frac(-q, p), frac(p + q, 1)]),
+    tell: `from (0, ${num(b)}) to (${q}, ${num(b + p)}): rise ${num(p)}, run ${q}, so the slope is ${frac(p, q)}. Rise over run — and a line falling left to right is negative.` };
+} };
+
+/** Q31: two data points, a linear relationship, predict a third */
+T.predictLinear = { book: 'm5', make(rand) {
+  const S = [
+    { m: -pick(rand, [20, 30, 40, 50]), x1: int(rand, 3, 5), gap: 1, ahead: int(rand, 2, 3), tell: (x1, y1, x2, y2, x3) => [`A food truck sells ${y1} tacos per day when the price is $${x1}. It sells ${y2} per day when the price is $${x2}. Assuming a linear relationship, predict the daily sales at $${x3}.`, 'tacos'] },
+    { m: pick(rand, [25, 30, 40, 45]), x1: int(rand, 1, 3), gap: 3, ahead: 3, tell: (x1, y1, x2, y2, x3) => [`An electrician charges $${y1} for a ${x1}-hour job and $${y2} for a ${x2}-hour job. Assuming a linear relationship, predict the cost of a ${x3}-hour job.`, 'dollars'] },
+    { m: pick(rand, [4, 6, 8, 12]), x1: int(rand, 2, 4), gap: 2, ahead: 4, tell: (x1, y1, x2, y2, x3) => [`A plant is ${y1} cm tall after ${x1} weeks and ${y2} cm tall after ${x2} weeks. Assuming a linear relationship, predict its height after ${x3} weeks.`, 'cm'] },
+  ];
+  const s = pick(rand, S); const x2 = s.x1 + s.gap; const x3 = x2 + s.ahead; const b = s.m < 0 ? -s.m * (x3 + int(rand, 1, 3)) : int(rand, 2, 9) * 10;
+  const y = (x) => s.m * x + b; const [story, unit] = s.tell(s.x1, y(s.x1), x2, y(x2), x3);
+  return { ask: `Predict (${unit})`, prompt: story, typed: y(x3),
+    tell: `rate of change = (${y(x2)} − ${y(s.x1)}) ÷ (${x2} − ${s.x1}) = ${num(s.m)} per unit. From ${x2} to ${x3} is ${x3 - x2} more: ${y(x2)} ${s.m < 0 ? M : '+'} ${Math.abs(s.m) * (x3 - x2)} = ${y(x3)}.` };
+} };
+
+/** Q43: solve, then pick the graph (described the way the Module 6 bank describes one) */
+T.solveThenGraph = { book: 'm6', make(rand) {
+  const a = -int(rand, 2, 5); const n = int(rand, -6, 6); const b = int(rand, -6, 6); if (b === 0 || n + b === 0) return T.solveThenGraph.make(rand);
+  const k = pick(rand, ['lt', 'le', 'gt', 'ge']); const SYM = { lt: LT, le: LE, gt: GT, ge: GE }; const flip = { lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' };
+  const graph = (kk, at) => `${kk === 'le' || kk === 'ge' ? 'CLOSED' : 'OPEN'} circle at ${num(at)}, shaded ${kk === 'lt' || kk === 'le' ? 'LEFT' : 'RIGHT'}`;
+  const toggle = { lt: 'le', le: 'lt', gt: 'ge', ge: 'gt' }; const sol = flip[k]; // dividing by the negative a flips it
+  return { ask: 'Which graph shows the solution?', prompt: `${num(a)}(x ${b < 0 ? M : '+'} ${Math.abs(b)}) ${SYM[k]} ${num(a * (n + b))}`,
+    ...mc(rand, graph(sol, n), [graph(k, n), graph(toggle[sol], n), graph(sol, n + 2 * b), graph(k, -n)]),
+    tell: `divide by ${num(a)} and FLIP: x ${b < 0 ? M : '+'} ${Math.abs(b)} ${SYM[sol]} ${num(n + b)}, so x ${SYM[sol]} ${num(n)}. ${sol === 'le' || sol === 'ge' ? '"Or equal to" is a closed circle' : 'A strict symbol is an open circle'}.` };
+} };
+
+/** Q49: the inequality a shaded half-plane shows */
+T.inequalityFromGraph = { book: 'm6', make(rand) {
+  const [p, q] = pick(rand, [[2, 1], [-2, 1], [1, 2], [-1, 2], [3, 1], [-3, 1], [1, 1], [-1, 1], [3, 2], [-3, 2]]); const b = int(rand, -3, 3); const k = pick(rand, ['lt', 'le', 'gt', 'ge']);
+  const above = k === 'gt' || k === 'ge'; const solid = k === 'le' || k === 'ge'; const SYM = { lt: LT, le: LE, gt: GT, ge: GE }; const m = p / q;
+  const P = plane(6, 24); const R = 6;
+  // the line's two ends inside the window, then the window corners on the shaded side, in order around the region
+  const ends = [-R, R].map((x) => { const y = m * x + b; if (Math.abs(y) <= R) return [x, y]; const yy = y > R ? R : -R; return [(yy - b) / m, yy]; });
+  const corners = [[-R, -R], [R, -R], [R, R], [-R, R]].filter(([x, y]) => (above ? y > m * x + b : y < m * x + b));
+  const pts = [...ends, ...corners]; const cx = pts.reduce((t, v) => t + v[0], 0) / pts.length; const cy = pts.reduce((t, v) => t + v[1], 0) / pts.length;
+  pts.sort((u, v) => Math.atan2(u[1] - cy, u[0] - cx) - Math.atan2(v[1] - cy, v[0] - cx));
+  const xy = (v) => `${P.X(v[0]).toFixed(1)},${P.Y(v[1]).toFixed(1)}`;
+  const fig = P.svg(`<polygon points="${pts.map(xy).join(' ')}" fill="#2f6fb3" fill-opacity="0.22"/><polyline points="${ends.map(xy).join(' ')}" fill="none" stroke="#14212a" stroke-width="2.5"${solid ? '' : ' stroke-dasharray="7 5"'}/>${P.dot(0, b)}${P.dot(q, b + p)}`, `a ${solid ? 'solid' : 'dashed'} line with the region ${above ? 'above' : 'below'} it shaded`);
+  const ineq = (kk, pp, qq) => slopeIntercept(pp, qq, b).replace('y =', `y ${SYM[kk]}`);
+  const toggle = { lt: 'le', le: 'lt', gt: 'ge', ge: 'gt' }; const flip = { lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' };
+  return { ask: 'Which inequality is shown in the graph?', prompt: 'Use the graph.', fig,
+    ...mc(rand, ineq(k, p, q), [ineq(toggle[k], p, q), ineq(flip[k], p, q), ineq(k, -p, q), ...(Math.abs(p) !== q ? [ineq(k, q * Math.sign(p), Math.abs(p))] : [])]),
+    tell: `the line crosses the y-axis at ${num(b)} with slope ${frac(p, q)}; ${solid ? 'SOLID means "or equal to"' : 'DASHED means strict'}; shaded ${above ? 'ABOVE means y is greater' : 'BELOW means y is less'}.` };
+} };
+
+/** Q50: which ordered pair is a solution */
+T.whichPairSolves = { book: 'm6', make(rand) {
+  const m = pick(rand, [-3, -2, -1, 2, 3]); const b = int(rand, -5, 5); const k = pick(rand, ['lt', 'le', 'gt', 'ge']); const SYM = { lt: LT, le: LE, gt: GT, ge: GE };
+  const holds = (x, y) => ({ lt: y < m * x + b, le: y <= m * x + b, gt: y > m * x + b, ge: y >= m * x + b }[k]);
+  const xs = sample(rand, [-2, -1, 0, 1, 2, 3], 4); const above = k === 'gt' || k === 'ge'; const strict = k === 'lt' || k === 'gt';
+  const good = [xs[0], m * xs[0] + b + (above ? 1 : -1) * int(rand, 1, 3)];
+  // the wrong pairs: two on the far side, and one ON the line when the symbol is strict (the boundary is not a solution)
+  const bad = [[xs[1], m * xs[1] + b + (above ? -1 : 1) * int(rand, 1, 3)], [xs[2], m * xs[2] + b + (above ? -1 : 1) * int(rand, 2, 4)], strict ? [xs[3], m * xs[3] + b] : [xs[3], m * xs[3] + b + (above ? -1 : 1)]];
+  const show = ([x, y]) => `(${num(x)}, ${num(y)})`;
+  if (!holds(...good) || bad.some((v) => holds(...v))) return T.whichPairSolves.make(rand);
+  return { ask: 'Which ordered pair is a solution of the inequality?', prompt: `y ${SYM[k]} ${lin(m, b)}`, choices: [show(good), ...bad.map(show)], answer: 0,
+    tell: `substitute ${show(good)}: is ${num(good[1])} ${SYM[k]} ${num(m)}(${num(good[0])}) ${b < 0 ? M : '+'} ${Math.abs(b)} = ${num(m * good[0] + b)}? Yes.${strict ? ' A point ON the line does not count when the symbol is strict.' : ''}` };
+} };
+
+// the practice exam's questions per module: Q1–5, Q6–13, Q14–19, Q20–26, Q27–39, Q40–50
+module.exports = weighted(makeBank(BOOKS, T), { m1: 5, m2: 8, m3: 6, m4: 7, m5: 13, m6: 11 });
