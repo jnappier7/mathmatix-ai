@@ -21,10 +21,14 @@
 // placeholder.
 const PLACEHOLDER_RE = /^\s*session completed\b/i;
 
+// What a session with no student message is summarized as (factualSummary
+// below). It carries no content either, so parent lists treat it the same way.
+const NO_WORK_RE = /\bopened a session but did not send a message\b/i;
+
 function isPlaceholderSummary(text) {
     if (typeof text !== 'string') return true;
     const t = text.trim();
-    return t === '' || PLACEHOLDER_RE.test(t);
+    return t === '' || PLACEHOLDER_RE.test(t) || NO_WORK_RE.test(t);
 }
 
 // Activity verbs that follow "we" in a tutor's recap. Only these are repaired;
@@ -121,7 +125,144 @@ function describeAccuracy(correct, attempted) {
     return `answered ${c} of ${a} correctly (${Math.round((c / a) * 100)}%)`;
 }
 
+// ---------------------------------------------------------------------------
+// GROUNDING: a summary may say only what the session's record supports.
+//
+// Owner's admin screen, 2026-12-02: an account one minute old, 0 tutoring
+// minutes, 0 XP, and a stored summary saying the student "engaged in a variety
+// of mathematical concepts" and "demonstrated a solid grasp of some concepts".
+// The prompt asked for 2-3 sentences on what was "mastered or struggled with"
+// whatever the transcript held, so an empty session got an invented one — and
+// parents and teachers read these as a report on the child.
+//
+// The model is now asked for less, but a prompt is a request, not a guarantee.
+// These checks are the guarantee: each looks for a KIND of claim and for the
+// record that would back it, and a summary with an unbacked claim is replaced
+// by factualSummary(), which is built from counts alone. They are one-sided on
+// purpose — a true sentence is sometimes rejected (the fallback is duller, not
+// wrong); an unbacked verdict, count or number is never let through.
+//
+// What they cannot do: tell "worked on fractions" from "worked on ratios". A
+// topic stated in words is not checkable here; the prompt and the transcript
+// are what keep that right.
+// ---------------------------------------------------------------------------
+
+// "Did well": needs at least one answer the pipeline graded correct.
+const PRAISE_RE = new RegExp([
+    '(?:solid|strong|good|firm|clear|excellent|great|deep|thorough|sound|impressive)\\s+(?:grasp|understanding|command|foundation|performance|progress|skills?)',
+    '(?:demonstrat|show|display|exhibit)\\w*\\s+(?:an?\\s+|the\\s+)?(?:\\w+\\s+)?(?:understanding|grasp|ability|command|proficiency|mastery)',
+    'grasp(?:ed|s|ing)?\\s+(?:of\\s+)?(?:the\\s+|some\\s+|these\\s+|key\\s+)*(?:concepts?|material|ideas?)',
+    'master(?:ed|y|ing|s)',
+    'excel(?:led|s|ling)?',
+    'proficien\\w+',
+    '(?:did|does|doing|performed|performing)\\s+(?:very\\s+|quite\\s+|really\\s+)?well',
+    'confiden(?:t|ce|tly)',
+].map(p => `\\b${p}\\b`).join('|'), 'i');
+
+// "Had trouble": needs a graded wrong answer or a detected struggle.
+const TROUBLE_RE = new RegExp([
+    'struggl\\w+',
+    'difficult\\w*',
+    '(?:had|having|has)\\s+trouble',
+    '(?:need|require)(?:s|ed|ing)?\\s+(?:more|further|additional|extra|some)\\b',
+    'further\\s+(?:clarification|practice|review|support|work)',
+    'room\\s+for\\s+improvement',
+    'confus\\w+',
+    'mistakes?',
+    'errors?',
+    'incorrect\\w*',
+    'wrong',
+].map(p => `\\b${p}\\b`).join('|'), 'i');
+
+// Filler that names nothing: "a variety of mathematical concepts",
+// "foundational principles", "problem-solving strategies".
+const VAGUE_RE = new RegExp([
+    '(?:a\\s+variety\\s+of|a\\s+range\\s+of|a\\s+number\\s+of|various|several|different|multiple|many|some)\\s+(?:(?:math|mathematical|mathematics|foundational|fundamental|key|basic|core|important)\\s+)*(?:concepts?|topics?|principles?|ideas?|areas?|skills?|strategies)',
+    '(?:foundational|fundamental|core|key|basic)\\s+(?:math(?:ematical)?\\s+)?(?:principles?|concepts?|ideas?)',
+    '(?:mathematical|math)\\s+concepts',
+    'problem[- ]solving\\s+strategies',
+].map(p => `\\b${p}\\b`).join('|'), 'i');
+
+function digitRuns(text) {
+    return String(text == null ? '' : text).match(/\d+/g) || [];
+}
+
+/**
+ * The claims in a summary that the session's record does not back.
+ *
+ * @param {string} text the summary
+ * @param {object} evidence
+ * @param {string} evidence.transcript what the summarizer was shown
+ * @param {number} [evidence.attempted] problems the pipeline graded
+ * @param {number} [evidence.correct]   …of which correct
+ * @param {number} [evidence.minutes]   active minutes
+ * @param {boolean} [evidence.struggled] a struggle was detected in the session
+ * @param {string} [evidence.topic]     the session's topic, when one is known
+ * @returns {string[]} reasons; empty when every checked claim is backed
+ */
+function unsupportedClaims(text, evidence = {}) {
+    const t = String(text == null ? '' : text);
+    const attempted = Number(evidence.attempted) || 0;
+    const correct = Number(evidence.correct) || 0;
+    const minutes = Number(evidence.minutes) || 0;
+    const reasons = [];
+
+    if (correct === 0 && PRAISE_RE.test(t)) reasons.push('praise_without_a_correct_answer');
+    if (!evidence.struggled && attempted - correct <= 0 && TROUBLE_RE.test(t)) reasons.push('trouble_without_a_wrong_answer');
+
+    // Every number written must be one the summarizer was shown: in the
+    // transcript, the topic, or the session's own counts.
+    const known = new Set([
+        ...digitRuns(evidence.transcript),
+        ...digitRuns(evidence.topic),
+        String(minutes),
+    ]);
+    if (attempted > 0) {
+        known.add(String(attempted));
+        known.add(String(correct));
+        known.add(String(attempted - correct));
+        known.add(String(Math.round((correct / attempted) * 100)));
+    }
+    if (digitRuns(t).some(n => !known.has(n))) reasons.push('number_not_in_the_session');
+
+    // Filler is rejected only when the summary names nothing else: a real
+    // one may say "several topics" on its way to naming them.
+    const topic = String(evidence.topic || '').toLowerCase();
+    const anchored = /\d/.test(t) || (topic && topic !== 'mathematics' && t.toLowerCase().includes(topic));
+    if (!anchored && VAGUE_RE.test(t)) reasons.push('names_nothing_specific');
+
+    return reasons;
+}
+
+/**
+ * The summary that needs no model: counts and the topic, nothing judged.
+ *
+ * @param {object} facts
+ * @param {string} [facts.name] first name ('' → "The student")
+ * @param {string} [facts.topic] 'mathematics' means none was detected
+ * @param {number} [facts.minutes]
+ * @param {number} [facts.attempted]
+ * @param {number} [facts.correct]
+ * @param {number} [facts.studentTurns] messages the student sent
+ */
+function factualSummary({ name, topic, minutes, attempted, correct, studentTurns } = {}) {
+    const who = (name && String(name).trim()) || 'The student';
+    const turns = Number(studentTurns) || 0;
+    const tried = Number(attempted) || 0;
+    const mins = Number(minutes) > 0 ? Math.round(Number(minutes)) : 0;
+    if (turns === 0 && tried === 0) return `${who} opened a session but did not send a message.`;
+
+    const named = topic && topic !== 'mathematics';
+    const what = named ? `worked on ${topic}`
+        : tried > 0 ? 'worked on math problems'
+            : `sent the tutor ${turns} message${turns === 1 ? '' : 's'}`;
+    const first = `${who} ${what}${mins > 0 ? ` for ${mins} minute${mins === 1 ? '' : 's'}` : ''}.`;
+    return tried > 0 ? `${first} They ${describeAccuracy(correct, tried)}.` : first;
+}
+
 module.exports = {
+    unsupportedClaims,
+    factualSummary,
     isPlaceholderSummary,
     repairSummary,
     sanitizeSummary,

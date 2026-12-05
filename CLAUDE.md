@@ -784,6 +784,21 @@ npm run seed:all:dry   # preflight + plan, no writes
   Pinned by `tests/unit/boardAnswerClosesCard.test.js`. Change any of it through the replay:
   `tests/helpers/fiveCardSolve.fixture.json` → `inlineWorkDock.test.js` "one problem stays one card".
 - **Conversations >100 msgs are summarized** before hitting the LLM — mind token budgets.
+- **A session summary may say only what the session's record backs (2026-12-03).** An account one
+  minute old with 0 tutoring minutes had a stored summary saying the student "engaged in a variety of
+  mathematical concepts" and "demonstrated a solid grasp of some concepts": the prompt demanded 2-3
+  sentences on what was "mastered or struggled with" for any conversation with one message in it, a
+  tutor greeting included. Three generators write summaries — `activitySummarizer.generateSessionSummary`
+  (session end; read by parents, teachers, admin), `generateLiveSummary` (live feed) and
+  `summaryService.generateSummary` (the archive job, which then DROPS the messages) — and all three
+  now (a) make no model call when the student sent nothing, (b) share one set of prompt rules
+  (`groundingRules`), and (c) run the reply through `summaryText.unsupportedClaims`: praise needs an
+  answer graded correct, trouble needs a graded wrong answer or a detected struggle, every number
+  must be in the transcript or the session's counts, and filler that names nothing is refused. A
+  failed check returns `factualSummary` (counts and topic, nothing judged). The checks are one-sided:
+  a true sentence may be rejected, an unbacked verdict or count never passes. They cannot tell a
+  wrong TOPIC in words from a right one. Add a new summary writer through these, and add every
+  invented summary seen in production to `tests/unit/summaryGrounding.test.js`.
 - **IEP is split** (collection + cached copy on user) — update both / sync on read.
 - **`learningProfile.growthCheckHistory` has exactly ONE writer** — the `isGrowth` block in
   `routes/screener.js` `/complete`. Nine places read it (parent ×3, teacher ×3, admin ×2,

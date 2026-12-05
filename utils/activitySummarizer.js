@@ -3,7 +3,7 @@
 
 const { callLLM } = require('./llmGateway');
 const { createAnonymizationContext } = require('./piiAnonymizer');
-const { sanitizeSummary, describeAccuracy, MIN_PROBLEMS_FOR_ACCURACY } = require('./summaryText');
+const { sanitizeSummary, describeAccuracy, MIN_PROBLEMS_FOR_ACCURACY, unsupportedClaims, factualSummary } = require('./summaryText');
 
 // Message content is not always a string: upload and vision turns carry an
 // array of parts. Interpolating those directly is how "undefined" and
@@ -29,6 +29,29 @@ function transcriptLines(messages) {
         .filter(m => m && (m.role === 'user' || m.role === 'assistant'))
         .map(m => `${m.role === 'assistant' ? 'Tutor' : 'Student'}: ${messageText(m.content)}`)
         .join('\n');
+}
+
+// Messages the STUDENT sent that carry anything at all. A conversation can
+// hold a tutor greeting and nothing else; that is not a session to describe.
+function studentTurnsOf(messages) {
+    return (messages || []).filter(m => m && m.role === 'user' && messageText(m.content).trim()).length;
+}
+
+// The writing rules every summary prompt shares. The checks in summaryText
+// (unsupportedClaims) enforce the same things on what comes back.
+function groundingRules({ correct, wrong, struggled }) {
+    return [
+        '- Say only what the transcript shows. Name the specific topic or problem in the transcript\'s own terms.',
+        '- If very little happened, say so in one short sentence. A short true summary is right; never pad it.',
+        correct > 0
+            ? '- You may say what the student got right, using the counts given.'
+            : '- No answer was graded correct, so do not say the student understood, grasped, mastered or did well at anything.',
+        (wrong > 0 || struggled)
+            ? '- You may name what the student had trouble with, if the transcript shows it.'
+            : '- Nothing shows the student had trouble, so do not say they struggled, were confused, made mistakes or need more practice.',
+        '- Every number you write must appear in the transcript or the session details.',
+        '- No filler such as "a variety of concepts", "foundational principles" or "problem-solving strategies".',
+    ].join('\n');
 }
 
 function firstNameOf(studentName) {
@@ -75,11 +98,16 @@ async function generateLiveSummary(conversation, studentName) {
             ? `- Problems attempted: ${problemsAttempted}\n- Problems correct: ${problemsCorrect} (${accuracy}% accuracy)`
             : '- Problem statistics not yet tracked for this session';
 
+        const liveFallback = `${studentName} is in an active session`;
+        if (studentTurnsOf(recentMessages) === 0) return `${studentName} just started a session`;
+        const struggled = !!strugglingWith || detectStruggle(recentMessages).isStruggling;
+        const transcript = transcriptLines(recentMessages);
+
         // Create a prompt for the summarizer with accurate stats
         const summaryPrompt = `You are analyzing a math tutoring session for a teacher dashboard. Generate a CONCISE summary (max 2 sentences) focusing on:
 - Current topic/concept
 ${problemsAttempted > 0 ? '- Progress indicators (use the exact stats provided)' : '- What the student is working on'}
-- Struggle points if any
+${struggled ? '- Struggle points the transcript shows' : ''}
 
 Session Stats:
 - Topic: ${topic}
@@ -87,11 +115,12 @@ ${statsSection}
 ${strugglingWith ? `- Currently struggling with: ${strugglingWith}` : ''}
 
 Recent conversation:
-${transcriptLines(recentMessages)}
+${transcript}
 
-Format: "[Student] is working on [topic]. [Progress/struggle summary]"
-${problemsAttempted > 0 ? 'Example: "Sarah is solving linear equations (2x+3=7). Completed 3/5 problems correctly, struggling with negative coefficients."' : 'Example: "Sarah is exploring linear equations, working through examples of solving for x."'}
-${problemsAttempted === 0 ? 'IMPORTANT: Do NOT mention "0 problems" or "0% accuracy". Focus on topics and learning activities instead.' : ''}
+Format: "[Student] is working on [what the transcript shows]." Add a second sentence only for progress or trouble the session details back.
+${problemsAttempted === 0 ? 'Do NOT mention "0 problems" or "0% accuracy": no problems have been graded yet.' : ''}
+RULES:
+${groundingRules({ correct: problemsCorrect, wrong: problemsAttempted - problemsCorrect, struggled })}
 Summary:`;
 
         const response = await callLLM('gpt-4o-mini', [
@@ -103,7 +132,15 @@ Summary:`;
             anonContext: contextForStudentName(studentName)
         });
 
-        const summary = response.choices[0]?.message?.content?.trim() || `${studentName} is in an active session`;
+        const summary = response.choices[0]?.message?.content?.trim() || liveFallback;
+
+        const unbacked = unsupportedClaims(summary, {
+            transcript, topic, attempted: problemsAttempted, correct: problemsCorrect, struggled,
+        });
+        if (unbacked.length) {
+            console.warn('Live summary rejected as unsupported:', unbacked.join(', '));
+            return liveFallback;
+        }
 
         return summary.replace('[Student]', studentName);
     } catch (error) {
@@ -296,6 +333,21 @@ async function generateSessionSummary(conversation, studentName) {
         // false reports. Under MIN_PROBLEMS_FOR_ACCURACY the count is given
         // without a percentage: "100%" for one problem reads as a verdict.
         const accuracyText = describeAccuracy(stats.correct, stats.attempted);
+
+        // What the record can back. Everything below is held to it.
+        const shown = messages.slice(-15);
+        const transcript = transcriptLines(shown);
+        const studentTurns = studentTurnsOf(messages);
+        const struggled = !!conversation.strugglingWith || detectStruggle(messages.slice(-10)).isStruggling;
+        const fallbackSummary = factualSummary({
+            name: firstName, topic, minutes, attempted: stats.attempted, correct: stats.correct, studentTurns,
+        });
+
+        // The student never said anything and nothing was graded: there is no
+        // session to summarize, and asking a model for one is how an account
+        // a minute old was reported as having "a solid grasp of some concepts".
+        if (studentTurns === 0 && stats.attempted === 0) return fallbackSummary;
+
         const problemStatsSection = stats.attempted > 0
             ? `- Problems: ${accuracyText}`
             : '- Problem statistics were not tracked for this session';
@@ -304,33 +356,30 @@ async function generateSessionSummary(conversation, studentName) {
         // The model is handed a transcript the TUTOR wrote in the first
         // person; without the explicit rule it summarised as the tutor
         // ("the student and I worked on…").
-        const summaryPrompt = `Summarize this math tutoring session in 2-3 sentences for the student's parent or teacher. Focus on:
-- Main topic covered
-${stats.attempted > 0 ? '- How the student did on the problems they attempted' : '- What the student worked on and discussed'}
-- Any concepts the student mastered or struggled with
+        const summaryPrompt = `Summarize this math tutoring session in 1-3 sentences for the student's parent or teacher. Cover:
+- What the student worked on
+${stats.attempted > 0 ? '- How the student did on the problems that were graded' : ''}
+${struggled ? '- What the student had trouble with' : ''}
 
 Session details:
 - Student: [Student]
-- Topic: ${topic}
+${topic !== 'mathematics' ? `- Topic: ${topic}` : ''}
+- Messages the student sent: ${studentTurns}
 ${problemStatsSection}
 ${minutes > 0 ? `- Duration: ${minutes} minute${minutes === 1 ? '' : 's'}` : ''}
 ${conversation.strugglingWith ? `- Struggled with: ${conversation.strugglingWith}` : ''}
 
 Recent conversation (last 15 messages):
-${transcriptLines(messages.slice(-15))}
+${transcript}
 
 WRITING RULES:
 - Write in third person about the student. Never write as the tutor (no I, we, our, us, me).
 - Refer to the student by the placeholder exactly as given: [Student]. Do not write "the student".
 - Write math in plain text a parent can read (5x - 7 = 13, 3/4, x^2), not LaTeX.
-${stats.attempted === 0 ? '- Do NOT mention "0 problems attempted" or "0% accuracy". Problem tracking data is unavailable for this session. Focus on topics discussed and learning activities instead.' : ''}
+${groundingRules({ correct: stats.correct, wrong: stats.attempted - stats.correct, struggled })}
+${stats.attempted === 0 ? '- Do NOT mention "0 problems attempted" or "0% accuracy": no problems were graded in this session.' : ''}
 ${stats.attempted > 0 && stats.attempted < MIN_PROBLEMS_FOR_ACCURACY ? `- Only ${stats.attempted} problem${stats.attempted === 1 ? ' was' : 's were'} attempted: give the count, never a percentage, and do not call the result "perfect".` : ''}
 Summary:`;
-
-        const fallbackSummary = [
-            `${firstName || 'The student'} worked on ${topic}${minutes > 0 ? ` for ${minutes} minute${minutes === 1 ? '' : 's'}` : ''}.`,
-            stats.attempted > 0 ? `They ${accuracyText}.` : ''
-        ].filter(Boolean).join(' ');
 
         const response = await callLLM('gpt-4o-mini', [
             { role: 'system', content: 'You write short, factual, third-person summaries of math tutoring sessions for a student\'s parent or teacher.' },
@@ -344,7 +393,16 @@ Summary:`;
         // callLLM rehydrates [Student] when outbound PII stripping is on;
         // doing it here too keeps the name right when it is switched off.
         const raw = anonContext.rehydrate(response.choices[0]?.message?.content?.trim() || '');
-        return sanitizeSummary(raw, { name: firstName, fallback: fallbackSummary });
+        const summary = sanitizeSummary(raw, { name: firstName, fallback: fallbackSummary });
+
+        const unbacked = unsupportedClaims(summary, {
+            transcript, topic, minutes, attempted: stats.attempted, correct: stats.correct, struggled,
+        });
+        if (unbacked.length) {
+            console.warn('Session summary rejected as unsupported:', unbacked.join(', '));
+            return fallbackSummary;
+        }
+        return summary;
     } catch (error) {
         console.error('Error generating session summary:', error);
         const m = Number(conversation && conversation.activeMinutes) || 0;
@@ -450,5 +508,7 @@ module.exports = {
     generateSessionSummary,
     generateStudentRecap,
     transcriptLines,
-    messageText
+    messageText,
+    studentTurnsOf,
+    groundingRules
 };
