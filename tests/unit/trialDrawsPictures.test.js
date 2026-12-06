@@ -119,7 +119,7 @@ describe('the page', () => {
     const html = read('public/index.html');
     // Bumped whenever landing.js changes; never back below the version that draws pictures.
     expect(Number((html.match(/landing\.js\?v=(\d+)/) || [])[1])).toBeGreaterThanOrEqual(9);
-    expect(html).toMatch(/landing-page\.css\?v=10/);
+    expect(html).toMatch(/landing-page\.css\?v=11/);
   });
 });
 

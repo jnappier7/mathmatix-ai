@@ -3413,9 +3413,15 @@ async function handleGreetingRequest(req, res, userId) {
         const selectedTutorKey = user.selectedTutorId && TUTOR_CONFIG[user.selectedTutorId] ? user.selectedTutorId : "default";
         const currentTutor = TUTOR_CONFIG[selectedTutorKey];
 
-        // Get temporal context (EST/EDT)
+        // Temporal context in the STUDENT's timezone: what the browser sends
+        // with the greeting, else the one saved from an earlier turn, else
+        // Eastern. It was Eastern for everyone, so a student elsewhere was
+        // told about their "night" at 8 in the morning.
         const now = new Date();
-        const estTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+        const greetingTz = isValidIanaTimezone(req.body?.timezone) ? req.body.timezone
+            : isValidIanaTimezone(user.timezone) ? user.timezone
+            : 'America/New_York';
+        const estTime = new Date(now.toLocaleString('en-US', { timeZone: greetingTz }));
         const hour = estTime.getHours();
         const dayOfWeek = estTime.getDay();
         const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

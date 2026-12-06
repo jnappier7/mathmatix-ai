@@ -306,6 +306,20 @@ document.addEventListener('audioPlaybackEnded', () => {
 // Helpers, gamification, billing functions imported from modules above
 
 // --- Main Application Logic ---
+// The student's initial in a circle: the avatar when there is no picture, or
+// when the picture fails to load. The initial is escaped — a first name is user text.
+function userInitialBadge(user) {
+    const ch = String((user && user.firstName) || '?').charAt(0) || '?';
+    const safe = ch.replace(/[&<>"']/g, '?');
+    return `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${safe}</div>`;
+}
+
+// The browser's IANA timezone, sent with the greeting so "good morning" is the
+// student's morning. Undefined when the browser will not say.
+function browserTimezone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     // --- Element Caching ---
     const chatBox = document.getElementById("chat-messages-container");
@@ -1156,7 +1170,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await csrfFetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ isGreeting: true })
+                body: JSON.stringify({ isGreeting: true, timezone: browserTimezone() })
             });
 
             const data = await res.json();
@@ -1471,7 +1485,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ isGreeting: true, returningFrom: from || 'course', courseName: courseName || undefined }),
+                body: JSON.stringify({ isGreeting: true, returningFrom: from || 'course', courseName: courseName || undefined, timezone: browserTimezone() }),
             });
             const data = await res.json();
             showThinkingIndicator(false);
@@ -2399,10 +2413,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 const avatarImg = document.createElement('img');
                 avatarImg.src = myAvatarUrl;
                 avatarImg.alt = 'My Avatar';
+                // The picture comes from an avatar service a school filter may
+                // block; a broken-image icon beside every message is worse
+                // than the initial.
+                avatarImg.onerror = () => { avatar.innerHTML = userInitialBadge(currentUser); };
                 avatar.innerHTML = '';
                 avatar.appendChild(avatarImg);
             } else {
-                avatar.innerHTML = `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${currentUser.firstName?.charAt(0) || '?'}</div>`;
+                avatar.innerHTML = userInitialBadge(currentUser);
             }
             messageContainer.appendChild(avatar);
         }
@@ -3669,10 +3687,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 const avatarImg = document.createElement('img');
                 avatarImg.src = myAvatarUrl;
                 avatarImg.alt = 'My Avatar';
+                // The picture comes from an avatar service a school filter may
+                // block; a broken-image icon beside every message is worse
+                // than the initial.
+                avatarImg.onerror = () => { avatar.innerHTML = userInitialBadge(currentUser); };
                 avatar.innerHTML = '';
                 avatar.appendChild(avatarImg);
             } else {
-                avatar.innerHTML = `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${currentUser.firstName?.charAt(0) || '?'}</div>`;
+                avatar.innerHTML = userInitialBadge(currentUser);
             }
             messageContainer.appendChild(avatar);
         }

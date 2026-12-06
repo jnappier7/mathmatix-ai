@@ -1526,9 +1526,13 @@
 
   /* -- Comparison: the table scrolls inside its own container, so the page
         body never scrolls sideways. -- */
-  .lp-compare-table { font-size: 0.82rem; }
+  /* All four columns on a phone screen: the last one ("Private tutor") is the
+     price anchor and used to be cut off with no sign the table scrolled. */
+  .lp-compare-table { font-size: 0.78rem; }
   .lp-compare-table th,
-  .lp-compare-table td { padding: 0.5rem 0.6rem; }
+  .lp-compare-table td { padding: 0.45rem 0.35rem; }
+  .lp-compare-table tbody th { max-width: 7.2rem; }
+  .lp-compare-table thead th { white-space: normal; font-size: 0.74rem; }
 
   /* -- Testimonials: swipeable horizontal scroll, edge-to-edge -- */
   .lp-testimonials-grid {
