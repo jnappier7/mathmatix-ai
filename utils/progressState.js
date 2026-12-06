@@ -194,7 +194,8 @@ function buildProgressUpdate({ courseSession, moduleData, conversation, lastSign
     // students got the curriculum stepper and the loop view never appeared
     // (owner: "ACT prep has a different format. It needs to." 2026-07-29).
     courseId:          courseSession.courseId || null,
-    bootcamp:          courseSession.bootcamp || null,
+    // Client-bound: the answer key and worked solutions stay on the server.
+    bootcamp:          require('./actReview').clientSafeBootcamp(courseSession.bootcamp || null),
     diagnosticPlan:    courseSession.diagnosticPlan || null,
 
     rawPhaseKey,

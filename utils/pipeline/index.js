@@ -580,6 +580,31 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
   // A plain ask ("can you help me with 2x+5=17") carries no work of the
   // student's to be right or wrong about, so it is NOT_APPLICABLE, not
   // UNVERIFIED — see isPlainAsk for what stays restricted.
+  // ── Test-prep review: the student named the stored key ──
+  // The verifier grades against whatever problem it believes is open — a
+  // sub-question, a board pin — and knows nothing of the missed question's
+  // key. A bare "C" has no value for it to check at all. The key the student
+  // just named IS the verdict here; a rejection from a grader looking at
+  // something else must not reach the tutor as "that's wrong".
+  if (ctx.actReviewMiss && ctx.actReviewMiss.namedNow && diagnosis.isCorrect !== true) {
+    console.log(`[Pipeline] Review miss: student named the stored key — verdict set to correct (was ${diagnosis.type})`);
+    Object.assign(diagnosis, {
+      type: 'correct',
+      isCorrect: true,
+      correctAnswer: null,
+      misconception: null,
+      verificationSource: 'review-key',
+      evidence: {
+        isCorrect: true,
+        independenceLevel: null,
+        misconceptionHit: null,
+        responseTimeCategory: null,
+        problemContext: observation.problemContext,
+        timestamp: new Date(),
+      },
+    });
+  }
+
   diagnosis.verificationState = deriveVerificationState(
     diagnosis,
     hasMathematicalContent(message) && !isPlainAsk(message, observation, verificationCandidate)

@@ -234,6 +234,8 @@ function reviewKeyToGuard(context, extracted) {
   if (!miss || !miss.key || miss.hasPrompt === false) return null;
   // A disputed key is reported to the student by design (VERIFY THE KEY).
   if (extracted && extracted.keyDispute) return null;
+  // Named on an earlier turn of this same question (stored on the queue item).
+  if (miss.keyNamed) return null;
   const said = [context.userMessage, ...(context.recentUserMessages || [])]
     .filter((m) => typeof m === 'string' && m);
   if (said.some((m) => namesKey(m, miss.key))) return null;
