@@ -3550,11 +3550,11 @@ document.addEventListener("DOMContentLoaded", async () => {
                     ? conversations
                         .sort((a, b) => new Date(b.date || b.startDate) - new Date(a.date || a.startDate))
                         .map(s => `<li class="profile-conv-item"
-                                       data-student-id="${studentId}"
-                                       data-conversation-id="${s._id}"
+                                       data-student-id="${escapeHtml(studentId)}"
+                                       data-conversation-id="${escapeHtml(s._id)}"
                                        role="button"
                                        tabindex="0"
-                                       title="View full transcript"><strong>${formatDate(s.date || s.startDate)}:</strong> ${s.summary || ''}</li>`)
+                                       title="View full transcript"><strong>${formatDate(s.date || s.startDate)}:</strong> ${escapeHtml(s.summary || '')}</li>`)
                         .join('')
                     : '<li>No conversation history found.</li>';
             } else {
@@ -3609,7 +3609,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         li.style.cssText = 'list-style:none;border:1px solid #ddd;border-radius:8px;padding:12px;margin-bottom:10px;';
         li.innerHTML = `
             <label>Description:</label>
-            <textarea class="goal-description" rows="2" required style="width:100%;margin-bottom:6px;">${goal.description || ''}</textarea>
+            <textarea class="goal-description" rows="2" required style="width:100%;margin-bottom:6px;">${escapeHtml(goal.description || '')}</textarea>
             <div style="display:flex;gap:10px;margin-top:5px;">
                 <div style="flex:1;">
                     <label>Target Date:</label>
@@ -3617,11 +3617,11 @@ document.addEventListener("DOMContentLoaded", async () => {
                 </div>
                 <div style="flex:1;">
                     <label>Progress (%):</label>
-                    <input type="number" class="goal-progress" min="0" max="100" value="${goal.currentProgress || 0}" />
+                    <input type="number" class="goal-progress" min="0" max="100" value="${escapeHtml(goal.currentProgress || 0)}" />
                 </div>
             </div>
             <label>Measurement Method:</label>
-            <input type="text" class="goal-method" value="${goal.measurementMethod || ''}" placeholder="e.g., Quiz scores, Observation" style="width:100%;margin-bottom:6px;" />
+            <input type="text" class="goal-method" value="${escapeHtml(goal.measurementMethod || '')}" placeholder="e.g., Quiz scores, Observation" style="width:100%;margin-bottom:6px;" />
             <label>Status:</label>
             <select class="goal-status">
                 <option value="active" ${goal.status === 'active' ? 'selected' : ''}>Active</option>
