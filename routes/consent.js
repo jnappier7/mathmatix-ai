@@ -143,12 +143,24 @@ router.post('/grant/parent', isAuthenticated, isParent, async (req, res) => {
             return res.status(403).json({ success: false, message: 'You can only grant consent for your linked children' });
         }
 
+        // The parent must have proved an email address is theirs (the link
+        // we mailed at signup, or a Google/Microsoft/Clever sign-in). Without
+        // it, a "parent" account is only a second form anyone can fill in.
+        if (!req.user.emailVerified) {
+            return res.status(403).json({
+                success: false,
+                code: 'PARENT_EMAIL_UNVERIFIED',
+                message: 'Please confirm your email address first — use the link we emailed you when you signed up.'
+            });
+        }
+
         const result = await grantParentConsent(studentId, {
             parentId: req.user._id,
             parentName: `${req.user.firstName} ${req.user.lastName}`
         }, {
             ipAddress: req.ip,
-            userAgent: req.get('User-Agent')
+            userAgent: req.get('User-Agent'),
+            verificationMethod: 'parent_account'
         });
 
         res.json({ success: true, message: 'Consent granted successfully', consent: result });

@@ -118,7 +118,7 @@ const consentRecordSchema = new Schema({
   // Verification method
   verificationMethod: {
     type: String,
-    enum: ['email_link', 'enrollment_code', 'dpa_signature', 'age_self_certification', 'admin_override'],
+    enum: ['email_link', 'parent_account', 'enrollment_code', 'dpa_signature', 'age_self_certification', 'admin_override'],
     default: 'email_link'
   },
 
