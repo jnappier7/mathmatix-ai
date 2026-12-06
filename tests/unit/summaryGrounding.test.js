@@ -6,8 +6,8 @@
  * variety of mathematical concepts" and "demonstrated a solid grasp of some
  * concepts". Parents and teachers read these as a report on the child.
  *
- * Three generators write summaries (session end, the live feed, the archive
- * job); each is held to the same checks here, with the model mocked to say
+ * Three generators write summaries (session end, the live feed, POST
+ * /api/summary); each is held to the same checks here, with the model mocked to say
  * the worst thing it has said.
  */
 
@@ -185,7 +185,7 @@ describe('generateLiveSummary (teacher live feed)', () => {
   });
 });
 
-describe('generateSummary (archive job: the messages are dropped afterwards)', () => {
+describe('generateSummary (POST /api/summary)', () => {
   const profile = { firstName: 'Eliza', lastName: 'Day', gradeLevel: '7' };
 
   test('no student message: no model call', async () => {
