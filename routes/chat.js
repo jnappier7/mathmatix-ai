@@ -149,8 +149,8 @@ function buildSheetCheckSuffix(problems) {
                 // an unsure reading is confirmed with the student, not graded.
                 const readAs = p.readAs ? ` I read the problem as "${p.readAs}".` : '';
                 const ask = p.reading === 'unconfirmed' || (p.evidence || []).includes('reading:unconfirmed')
-                    ? ' The handwriting may have been misread: tell them what you read and ask them to confirm it before judging.'
-                    : " Read it yourself; if you can't tell, ask about it — never assert an error.";
+                    ? ' The handwriting may have been misread: quote exactly what you read for their answer and ask them to confirm THAT, before judging.'
+                    : " The reading is clear but the check did not settle it. Say so plainly, name the ONE thing you would need to settle it (the figure's labels, a missing step, which theorem they used), and ask for that — not a bare \"did I read this right?\". Never assert an error.";
                 return `- #${p.label}: COULD NOT VERIFY${ans}.${readAs}${ask}`;
             }
         }
@@ -160,7 +160,7 @@ function buildSheetCheckSuffix(problems) {
     return `\n\n[CHECK MY WORK — WHOLE SHEET, INDEPENDENTLY CHECKED: The student asked you to check their completed sheet. Give feedback on EVERY problem below, in this order — do not stop after the first one, and do NOT ask which problem they want to start with. Checking their work and saying what is right or wrong is NOT giving answers.
 ${lines.join('\n')}
 Verified: ${correct} of ${attempted.length} attempted problems correct.
-FORMAT: open with a one-line overall summary. Then one short line per problem, labeled by its number: ✅ for correct with a few specific words of praise; 🔍 for a verified error — name the exact step and ask ONE pointed question that leads them to the fix; ❓ for could-not-verify. Close by inviting them to rework the 🔍 problems and send them back. Keep each line to one or two sentences.
+FORMAT: open with a one-line summary that gives the three counts — how many are correct, how many need another look, how many you could not check — and they must match the lines below. Then one short line per problem, labeled by its number, and EVERY line starts with its verdict so the student never has to infer it: ✅ "Correct" with a few specific words on what they did right (for a multi-part answer, name each value they found); 🔍 "Check this one" for a verified error — name the exact step and ask ONE pointed question that leads them to the fix; ❓ "Couldn't check" — say what you read and the one specific thing you need. Close by inviting them to rework the 🔍 problems and send them back. Keep each line to one or two sentences.
 RULES: never state the corrected value or final answer for a 🔍 problem; never solve a blank problem; do NOT invent a mistake on a verified-correct problem.]`;
 }
 
@@ -4240,3 +4240,5 @@ module.exports.acquireUserLock = acquireUserLock;
 // Re-exported for the existing parent-chat prompt tests; the builder lives in
 // utils/parentConferencePrompt.js.
 module.exports.generateParentTeacherPrompt = generateParentTeacherPrompt;module.exports.debugPipelinePayload = debugPipelinePayload;
+
+module.exports.buildCheckWorkSuffix = buildCheckWorkSuffix; // exported for tests
