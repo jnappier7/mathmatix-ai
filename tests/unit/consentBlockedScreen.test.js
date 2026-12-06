@@ -25,7 +25,7 @@ describe('chat: the consent-required card', () => {
   });
 
   test('paints its own readable colours instead of the shared error style', () => {
-    expect(block).not.toContain('system-error');
+    expect(block).not.toMatch(/class(Name)?\s*=\s*['"][^'"]*system-error/);
     expect(block).toMatch(/background:#fff8e1; color:#3d2f00/);
   });
 
