@@ -52,6 +52,9 @@
   .actt-body{padding:18px;overflow-y:auto}
   .actt-fig{display:flex;justify-content:center;margin:2px 0 14px}
   .actt-fig svg{background:#faf9ff;border:1px solid #efedf8;border-radius:10px;padding:8px}
+  /* A laptop is short too: at 1366x800 a tall figure pushed choice D below the
+     fold. Cap it by the window's height; a click still opens it full size. */
+  .actt-fig svg{max-height:34vh;width:auto;max-width:100%}
   /* Tap a figure to see it full size (a phone caps it at ~160px tall). */
   .actt-figwrap{display:inline-flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:100%}
   .actt-fig svg{cursor:zoom-in}
