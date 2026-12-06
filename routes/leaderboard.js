@@ -15,6 +15,30 @@ function displayName(student) {
     return `${student.firstName || 'Student'} ${lastNameInitial}`.trim();
 }
 
+// ── Names on a board that is NOT the viewer's class ──
+// A student with no class ranks against every student (owner, 2026-10-29).
+// That board printed each child's real "First L." to every account on the
+// platform — a brand-new signup's chat rail read "Donald G. leads with 651 XP"
+// about a child at a school they have nothing to do with (site audit,
+// 2026-12-06). Classmates may see each other's names; strangers may not.
+// Outside a class board everyone else is a made-up handle — stable for the
+// week, so the race is still against the same rival — and only an admin, or
+// the student themself, sees the real name.
+const HANDLE_A = ['Swift', 'Bright', 'Clever', 'Bold', 'Calm', 'Keen', 'Lucky', 'Mighty', 'Nimble', 'Quick', 'Sharp', 'Steady', 'Sunny', 'Brave', 'Witty', 'Zippy'];
+const HANDLE_B = ['Otter', 'Falcon', 'Fox', 'Panda', 'Tiger', 'Dolphin', 'Owl', 'Lynx', 'Heron', 'Koala', 'Wolf', 'Hawk', 'Bison', 'Gecko', 'Raven', 'Seal'];
+function handleFor(studentId, salt = '') {
+    const h = require('crypto').createHash('sha256').update(`${salt}:${studentId}`).digest();
+    return `${HANDLE_A[h[0] % HANDLE_A.length]} ${HANDLE_B[h[1] % HANDLE_B.length]} ${10 + (h[2] % 90)}`;
+}
+/** May this viewer see real names on a board of this scope? */
+function seesRealNames(viewer, scopeLabel) {
+    return scopeLabel === 'class' || userHasRole(viewer, 'admin');
+}
+function boardName(student, viewer, scopeLabel, salt) {
+    if (seesRealNames(viewer, scopeLabel) || String(student._id) === String(viewer?._id || '')) return displayName(student);
+    return handleFor(student._id, salt);
+}
+
 /**
  * This week's board: XP earned since Monday 00:00 Eastern (utils/weeklyXp.js),
  * so a student who joined yesterday can top it — the all-time board ranked a
@@ -40,7 +64,7 @@ async function weeklyBoard(scope, viewer, scopeLabel = 'all') {
     const viewerId = String(viewer?._id || '');
     const entries = rows.map((s, i) => ({
         rank: i + 1,
-        name: displayName(s),
+        name: boardName(s, viewer, scopeLabel, key),
         points: pointsFor(s, key),
         isYou: String(s._id) === viewerId,
     }));
@@ -114,12 +138,13 @@ router.get('/', isAuthorizedForLeaderboard, async (req, res) => {
             .lean();
 
         // Format names to "First Name L." — respect FERPA directory info opt-out
+        const boardScope = query.teacherId ? 'class' : 'all';
         const formattedLeaderboard = leaderboard.map((student, index) => {
             const optedOut = hasOptedOutOfDirectoryInfo(student);
             return {
                 // Was a hard-coded 0 on every row. Sorted above, so position is rank.
                 rank: index + 1,
-                name: displayName(student),
+                name: boardName(student, req.user, boardScope, 'all-time'),
                 level: optedOut ? undefined : student.level,
                 xp: student.xp
             };
@@ -133,5 +158,5 @@ router.get('/', isAuthorizedForLeaderboard, async (req, res) => {
     }
 });
 
-router.__helpers = { weeklyBoard, displayName };
+router.__helpers = { weeklyBoard, displayName, handleFor, seesRealNames, boardName };
 module.exports = router;
