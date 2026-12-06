@@ -422,7 +422,8 @@
 
       // Update history and client-side turn counter
       chatHistory.push({ role: 'user', content: text });
-      clientTurnCount++;
+      // A message the server treated as a safety disclosure spends no turn.
+      if (!data.safety) clientTurnCount++;
 
       // Write the tutor's earned steps onto the living board. These are already
       // server-gated (only steps the student stated) — we just render them.

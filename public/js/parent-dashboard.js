@@ -729,6 +729,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             // Step 3: PARALLEL fetch — progress + growth for all children at once
             childrenListContainer.innerHTML = '';
+            renderConsentRequests(children.filter(c => c.needsParentConsent));
 
             const progressPromises = children.map(async (child) => {
                 try {
@@ -783,6 +784,72 @@ document.addEventListener("DOMContentLoaded", async () => {
                 </div>
             `;
         }
+    }
+
+    // A child under 13 is locked out of the tutor until a parent approves.
+    // The approval used to exist only as an emailed link; a parent sitting on
+    // this page, with the child beside them and blocked, had nothing to press.
+    function renderConsentRequests(waiting) {
+        waiting.forEach((child) => {
+            const card = document.createElement('div');
+            card.className = 'child-card consent-request';
+            card.setAttribute('role', 'region');
+            card.setAttribute('aria-label', 'Approval needed');
+            card.style.cssText = 'border:2px solid #b45309;background:#fffbeb;color:#1f2937;';
+
+            const h = document.createElement('h3');
+            h.style.cssText = 'color:#92400e;margin:0 0 8px;';
+            h.textContent = `${child.firstName} is waiting for your approval`;
+            const p = document.createElement('p');
+            p.style.cssText = 'color:#1f2937;font-size:0.95em;margin:0 0 12px;';
+            p.textContent = `${child.firstName} is under 13, so the tutor stays locked until a parent says yes. `
+                + 'By approving, you agree that Mathmatix may collect and use your child\'s information to tutor them, as described in our ';
+            const a = document.createElement('a');
+            a.href = '/privacy.html'; a.target = '_blank'; a.rel = 'noopener';
+            a.textContent = 'Privacy Policy';
+            p.appendChild(a);
+            p.appendChild(document.createTextNode('. You can withdraw approval at any time.'));
+
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-primary';
+            btn.type = 'button';
+            btn.textContent = `Approve ${child.firstName}'s account`;
+            const note = document.createElement('p');
+            note.setAttribute('role', 'status');
+            note.style.cssText = 'color:#1f2937;font-size:0.9em;margin:10px 0 0;';
+
+            if (!child.parentEmailVerified) {
+                btn.disabled = true;
+                note.textContent = 'First confirm your own email address — open the link we sent you when you signed up, then reload this page.';
+            }
+
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                note.textContent = 'Saving…';
+                try {
+                    const res = await csrfFetch('/api/consent/grant/parent', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({ studentId: child._id })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) throw new Error(data.message || 'Could not save your approval.');
+                    card.style.cssText = 'border:2px solid #047857;background:#ecfdf5;color:#1f2937;';
+                    h.style.color = '#065f46';
+                    h.textContent = `${child.firstName} is approved`;
+                    p.textContent = `${child.firstName} can start now — have them reload their page.`;
+                    btn.remove();
+                    note.textContent = '';
+                } catch (err) {
+                    btn.disabled = false;
+                    note.textContent = err.message;
+                }
+            });
+
+            card.append(h, p, btn, note);
+            childrenListContainer.prepend(card);
+        });
     }
 
     function renderChildCard(progress, growthData) {

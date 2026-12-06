@@ -987,6 +987,45 @@ async function diagnose(observation, context = {}) {
     } catch (_) { /* fall through to the scan result */ }
   }
 
+  // ── Step 1c: The student's own equation, when nothing is pinned ──
+  // Landing-page preview, 2026-12-06: the visitor typed "solve x^2 - 5x + 6 = 0",
+  // the tutor asked for two numbers that multiply to 6 and add to −5, and the
+  // visitor answered "x = 2 and x = 3" — every root, by name. Nothing was
+  // pinned, the newer tutor question retired the scan, and the reply told
+  // them "their sum is 5, not −5": a correct solution rejected because it was
+  // read as the answer to the sub-question.
+  //
+  // Affirm-only by construction: the target is set ONLY when the message
+  // assigns values to the equation's own variable and names every root of an
+  // equation the student wrote themselves in the last few turns. Anything
+  // short of that leaves the turn to the tiers that read the question.
+  if (!problemInfo && !context.pinnedProblemTex && statesRootSet(rawText)) {
+    try {
+      const own = (context.recentUserMessages || [])
+        .map((m) => (m && typeof m.content === 'string' ? m.content : ''))
+        .filter((c) => c && c !== rawText && c.includes('='))
+        .slice(-4)
+        .reverse();
+      for (const posed of own) {
+        const eq = (posed.match(/[-+(\d a-z^*/.)\\{}]*=[-+(\d a-z^*/.)\\{}]*/i) || [''])[0]
+          .replace(/^.*\b(?:solve|factor|find|simplify|is|for|of)\b/i, '').trim();
+        const parsed = eq ? parseCleanProblem(eq) : null;
+        const roots = parsed?.solution?.success && Array.isArray(parsed.solution.roots) ? parsed.solution.roots : null;
+        if (!roots || roots.length < 2 || !claimsRootsOf(rawText, eq)) continue;
+        if (matchRootsInText(rawText, roots, 0.01).length !== roots.length) continue;
+        console.log(`[Diagnose] Student named every root of their own equation "${eq}" — grading against it`);
+        problemInfo = {
+          problemType: parsed.problem.type,
+          correctAnswer: parsed.solution.answer,
+          roots,
+          steps: [],
+          content: eq,
+        };
+        break;
+      }
+    } catch (_) { /* no verdict from this tier */ }
+  }
+
   // ── Step 2: Verify the answer ──
   let isCorrect = null;
   let correctAnswer = null;

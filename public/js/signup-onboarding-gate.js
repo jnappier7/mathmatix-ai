@@ -4,7 +4,8 @@
 // signup.html and bounces visitors to /onboarding.html unless either:
 //   - they've already captured an intent (pending in localStorage), OR
 //   - they explicitly skipped (sessionStorage flag), OR
-//   - they arrived from /onboarding.html (Referer check).
+//   - they arrived from /onboarding.html (Referer check), OR
+//   - they were invited (a parent's or teacher's link carrying a code).
 //
 // Anything else — direct deep-link, return visit — gets the voice prompt first.
 (function () {
@@ -22,6 +23,14 @@
       return;
     }
     if (sessionStorage.getItem(SKIP_KEY) === '1') return;
+
+    // An INVITED visitor goes straight to the form. A parent's link for their
+    // child (?parentCode=) or a teacher's class link (?code=) already says who
+    // this is and why they are here; bouncing them through "Who will be using
+    // Mathmatix?" dropped the code on the way back, so the child's account was
+    // created unlinked (site audit, 2026-12-06). signup-form.js reads both.
+    var invite = params.get('parentCode') || params.get('code');
+    if (invite && /^[A-Za-z0-9-]{3,24}$/.test(invite)) return;
 
     // If the user already answered (pending intent in localStorage), let them
     // continue to the signup form to finish account creation.

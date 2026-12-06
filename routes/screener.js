@@ -20,7 +20,7 @@ const Problem = require('../models/problem');
 const Skill = require('../models/skill');
 const ScreenerSession = require('../models/screenerSession'); // CTO REVIEW FIX: Persistent session storage
 const { initializeSession, processResponse, generateReport, identifyInterviewSkills } = require('../utils/adaptiveScreener');
-const { generateProblem, TEMPLATES } = require('../utils/problemGenerator');
+const { generateProblem, toProblemDoc, TEMPLATES } = require('../utils/problemGenerator');
 const { awardBadgesForSkills } = require('../utils/badgeAwarder');
 const { generateInterviewQuestions, evaluateResponse } = require('../utils/dynamicInterviewGenerator');
 
@@ -434,11 +434,24 @@ router.get('/next-problem', isAuthenticated, async (req, res) => {
       // Try template generation (templates are optimized for target difficulty)
       if (!problem) {
         try {
-          const generated = generateProblem(selectedSkillId, { difficulty: targetDifficulty });
-          problem = new Problem(generated);
-          await problem.save();
-        } catch {
-          // No template available for this skill
+          const doc = toProblemDoc(generateProblem(selectedSkillId, { difficulty: targetDifficulty }));
+          // Assigned only once it is IN the bank. `problem = new Problem(...)`
+          // followed by a save that threw left an unsaved document in hand:
+          // it was served (no question text) and /submit-answer then 404'd on
+          // it, a dead end the student could not get past. The id is derived
+          // from the content, so the same generated item may already exist.
+          const saved = await Problem.findOneAndUpdate(
+            { problemId: doc.problemId },
+            { $setOnInsert: doc },
+            { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+          );
+          problem = (saved && saved.prompt) ? saved : null;
+        } catch (genErr) {
+          // No template for this skill is the ordinary case; anything else is worth reading.
+          if (!/No templates found/.test(genErr.message)) {
+            console.warn(`[Screener] Generated problem for ${selectedSkillId} could not be stored: ${genErr.message}`);
+          }
+          problem = null;
         }
       }
 

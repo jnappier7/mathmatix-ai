@@ -397,13 +397,74 @@ function flatAnswer(s) {
 }
 const ANSWER_LEAD_RX = /^(?:(?:so|ok(?:ay)?|oh|i think|i got|it'?s|it is|its|the answer is|answer is|answer:?|my answer is|that'?s|that would be|option|choice|letter)[\s,:]*)+/i;
 
+// The key inside a sentence. A whole-message match (below) was the only form
+// recognised, so "its 4/5 because sin is opposite over hypotenuse" named
+// nothing: the reply that confirmed it was rewritten as a leaked key, and the
+// student was asked for an answer they had already given, turn after turn
+// (site audit, 2026-12-06 — ten turns on one question, 0 of 10 reviewed).
+// Kept narrow: the key must be CLAIMED (after "=", "is", "its", "got" …), and
+// no other choice may be claimed in the same message.
+const CLAIM_CUE = '(?:=|\\b(?:is|it\'?s|its|was|be|equals?|gets?|got|answer:?|pick|picked|choose|chose|went with|go with|going with|so|to)\\s)\\s*';
+const escapeRx = (c) => c.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
+function tidyAnswerText(s) {
+  return String(s || '')
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/\\[()[\]]|\$|\*\*/g, '');
+}
+function claimsText(body, choiceText) {
+  const chars = tidyAnswerText(choiceText).replace(/\s+/g, '').split('');
+  if (!chars.length) return false;
+  const src = chars.map(escapeRx).join('\\s*');
+  return new RegExp(`${CLAIM_CUE}${src}(?![\\w/^(]|\\.\\d)`, 'i').test(body);
+}
+function claimedLetters(body) {
+  const out = new Set();
+  // "choice C", "option (c)", "letter c" — any case.
+  for (const m of body.matchAll(/\b(?:choice|option|letter)\s*\(?([a-k])\)?(?![\w'])/gi)) out.add(m[1].toUpperCase());
+  // "the answer is C", "its C", "I pick C" — capital only: a lowercase "a" is an article.
+  for (const m of body.matchAll(/\b(?:answer\s+is|answer:|it's|its|it\s+is|pick|picked|choose|chose|go\s+with|going\s+with|went\s+with)\s+\(?([A-K])\)?(?![\w'])/g)) out.add(m[1]);
+  return out;
+}
+
 /** Did the student just name the stored key — by letter or by the choice? */
 function namesKey(text, key) {
   if (!text || !key) return false;
   const body = String(text).trim().replace(ANSWER_LEAD_RX, '').trim();
   const letter = body.replace(/^\(|[).!?]+$/g, '').trim();
-  if (/^[a-k]$/i.test(letter) && key.letters.some((l) => l && l.toUpperCase() === letter.toUpperCase())) return true;
-  return !!key.text && flatAnswer(body) === flatAnswer(key.text);
+  const keyLetters = (key.letters || []).filter(Boolean).map((l) => String(l).toUpperCase());
+  if (/^[a-k]$/i.test(letter)) return keyLetters.includes(letter.toUpperCase());
+  if (!!key.text && flatAnswer(body) === flatAnswer(key.text)) return true;
+
+  // In a sentence.
+  const said = tidyAnswerText(text);
+  const letters = claimedLetters(said);
+  const others = Array.isArray(key.others) ? key.others : [];
+  if ([...letters].some((l) => !keyLetters.includes(l))) return false;
+  if (others.some((o) => claimsText(said, o))) return false;
+  if (letters.size) return true;
+  return !!key.text && claimsText(said, key.text);
+}
+
+/** "next question", "move on", "ready" — the student asking for the next miss. */
+function asksToMoveOn(text) {
+  const t = String(text || '').trim();
+  return (t.length <= 40 && NEXT_ASK_RX.test(t)) || MOVE_ON_RX.test(t);
+}
+
+/**
+ * Should the queue move on this turn even though the tutor emitted no
+ * <REVIEW_NEXT>? The tag is the tutor's judgement and still works; this is the
+ * floor under it, decided from what the STUDENT did:
+ *   - they named the key this turn and no transfer practice is owed; or
+ *   - they named the key earlier on this question (miss.keyNamed, stored on
+ *     the queue item) and are now asking for the next one.
+ * Never while the tutor is disputing the key.
+ */
+function reviewShouldAdvance(miss, message, result) {
+  if (!miss || !miss.key || miss.hasPrompt === false) return false;
+  if (result && result.keyDispute) return false;
+  if (miss.namedNow && !miss.transferOwed) return true;
+  return !!miss.keyNamed && !miss.namedNow && asksToMoveOn(message);
 }
 
 const NEXT_ASK_RX = /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|ready|next|let'?s (?:go|do it|keep going)|another|go(?: ahead)?|sounds good|i'?m ready)\b[^?]{0,30}$/i;
@@ -441,15 +502,15 @@ function reviewSolvedDirective(miss, observation, context) {
     return `REVIEW QUESTION SOLVED — the student just gave ${label}, the stored key. Once your own derivation agrees, confirm it plainly in a sentence or two and name the move that cracked it. ${advance} Do NOT ask whether they want another problem, and do NOT write a new question yourself.`;
   }
 
-  if ((text.length <= 40 && NEXT_ASK_RX.test(text)) || MOVE_ON_RX.test(text)) {
+  if (asksToMoveOn(text)) {
     const prev = lastAssistantText(context);
     const letterHit = key.letters.some((l) => new RegExp(`\\b(?:option|choice|answer(?: is)?)\\s*\\(?${l}\\b`, 'i').test(prev));
     // Choice TEXT alone is too loose when there are letters — "(x+2)(x−5),
     // correct!" contains "x−5" one step before the student has picked C. A
     // grid-in has no letter, so there the confirmed value is all we have.
     const textHit = !key.letters.length && !!key.text && flatAnswer(prev).includes(flatAnswer(key.text));
-    if (letterHit || (textHit && /\b(?:right|correct|exactly|got it|nailed|yes)\b/i.test(prev))) {
-      return `REVIEW QUESTION ALREADY SOLVED — your last reply confirmed ${label} and the student is asking to move on. ${advance} Do NOT invent a practice question, do NOT re-pose the one they just finished, and do NOT ask them to walk through or explain it again — it is DONE; the generic "work one step at a time" guidance below does not apply to it.`;
+    if (miss.keyNamed || letterHit || (textHit && /\b(?:right|correct|exactly|got it|nailed|yes)\b/i.test(prev))) {
+      return `REVIEW QUESTION ALREADY SOLVED — ${miss.keyNamed ? `the student already gave ${label}, the stored key,` : `your last reply confirmed ${label}`} and the student is asking to move on. ${advance} Do NOT invent a practice question, do NOT re-pose the one they just finished, and do NOT ask them to walk through or explain it again — it is DONE; the generic "work one step at a time" guidance below does not apply to it.`;
     }
   }
   return null;
@@ -1973,6 +2034,8 @@ module.exports = {
   initPhase,
   firstWrongStepDirective,
   namesKey,
+  asksToMoveOn,
+  reviewShouldAdvance,
   ACTIONS,
   INSTRUCTIONAL_MODES,
 };

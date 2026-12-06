@@ -73,7 +73,7 @@ async function grantParentConsent(studentId, parentInfo, metadata = {}) {
         grantedByName: parentInfo.parentName,
         grantedAt: new Date(),
         scope: FULL_CONSENT_SCOPE,
-        verificationMethod: 'email_link',
+        verificationMethod: metadata.verificationMethod || 'email_link',
         ipAddress: metadata.ipAddress,
         userAgent: metadata.userAgent
     };

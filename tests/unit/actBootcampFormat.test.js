@@ -118,7 +118,10 @@ describe('the ACT loop view can actually be reached', () => {
       conversation: { messages: [] },
     });
     expect(pu.courseId).toBe('act-prep');
-    expect(pu.bootcamp).toEqual(session.bootcamp);
+    // Everything the loop view draws from — minus the key and the worked
+    // solution, which never go to the browser.
+    expect(pu.bootcamp).toEqual(require('../../utils/actReview').clientSafeBootcamp(session.bootcamp));
+    expect(JSON.stringify(pu.bootcamp)).not.toMatch(/correctOption|explanation|correctAnswer/);
     expect(pu.diagnosticPlan).toEqual(session.diagnosticPlan);
   });
 

@@ -182,11 +182,22 @@ router.post('/accept-invite', isAuthenticated, isParent, async (req, res) => {
 router.get('/children', isAuthenticated, isParent, async (req, res) => {
     const parentId = req.user._id;
     try {
-        const parent = await User.findById(parentId).populate('children', 'firstName lastName username gradeLevel mathCourse totalActiveTutoringMinutes selectedAvatarId level');
+        const parent = await User.findById(parentId).populate('children', 'firstName lastName username gradeLevel mathCourse totalActiveTutoringMinutes selectedAvatarId level role roles dateOfBirth hasParentalConsent privacyConsent.status privacyConsent.consentPathway privacyConsent.history');
         if (!parent) {
             return res.status(404).json({ message: "Parent not found." });
         }
-        res.json(parent.children);
+        // A child under 13 cannot use the tutor until a parent approves. The
+        // parent is looking at this list — say so here, where they can act on
+        // it, instead of leaving it to an email they may never open. Only the
+        // flag goes out; the consent record and date of birth stay here.
+        const { evaluateOwnConsent } = require('../middleware/consentGate');
+        res.json(parent.children.map((child) => {
+            const { dateOfBirth, hasParentalConsent, privacyConsent, role, roles, ...rest } = child.toObject();
+            const waiting = evaluateOwnConsent(child).code === 'CONSENT_REQUIRED_PARENT';
+            return waiting
+                ? { ...rest, needsParentConsent: true, parentEmailVerified: !!parent.emailVerified }
+                : rest;
+        }));
     } catch (error) {
         console.error("ERROR: Failed to fetch children:", error);
         res.status(500).json({ message: "Error fetching children." });

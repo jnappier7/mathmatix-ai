@@ -1590,6 +1590,23 @@ async function runStudentTurn(req, res) {
                             key: require('../utils/actReview').keyForms(miss),
                             transferOwed: Array.isArray(miss.transferIds) && miss.transferIds.length > 0,
                         };
+                        // Did the student just name the key, or name it on an
+                        // earlier turn of this question? Remembered on the
+                        // queue item, so "next question" two turns later still
+                        // moves them on (reviewShouldAdvance).
+                        actReviewMiss.namedNow = require('../utils/pipeline/decide').namesKey(message, actReviewMiss.key);
+                        actReviewMiss.keyNamed = !!miss.keyNamed || actReviewMiss.namedNow;
+                        if (actReviewMiss.namedNow && !miss.keyNamed && user.activeCourseSessionId) {
+                            miss.keyNamed = true;
+                            try {
+                                await require('../models/courseSession').updateOne(
+                                    { _id: user.activeCourseSessionId, 'bootcamp.phase': 'review' },
+                                    { $set: { [`bootcamp.queue.${bc.index || 0}.keyNamed`]: true } }
+                                );
+                            } catch (kErr) {
+                                logger.warn('ACT review: could not record the named key', { error: kErr.message });
+                            }
+                        }
                     }
                     // Transfer practice: the queue stores only problemIds, so the
                     // fresh items' text and answers are resolved HERE, server-side.
@@ -2190,7 +2207,12 @@ async function runStudentTurn(req, res) {
         // NOT in courseAdapter, whose absence here is exactly why the old scaffold
         // never advanced. When the queue is worked down, flip to reassess so the
         // client offers a fresh (no-repeat) re-test.
-        if (pipelineResult.reviewNext && user.activeCourseSessionId &&
+        // The tag is not the only key: a student who has named the stored
+        // answer advances whether or not the model remembered it.
+        const reviewForced = !pipelineResult.reviewNext
+            && require('../utils/pipeline/decide').reviewShouldAdvance(actReviewMiss, message, pipelineResult);
+        if (reviewForced) logger.info('ACT review: advancing without <REVIEW_NEXT> — the student named the key', { userId });
+        if ((pipelineResult.reviewNext || reviewForced) && user.activeCourseSessionId &&
             conversationContextForPrompt?.courseSession?.bootcamp?.phase === 'review') {
             try {
                 const CourseSessionModel = require('../models/courseSession');
