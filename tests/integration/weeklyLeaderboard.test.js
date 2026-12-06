@@ -48,9 +48,16 @@ test('ranks THIS week only — a 20k all-time account with no XP this week is ab
   expect(res.status).toBe(200);
   expect(res.body.period).toBe('week');
   expect(res.body.weekKey).toBe(W);
-  expect(res.body.entries.map((e) => [e.rank, e.name, e.points, e.isYou])).toEqual([
-    [1, 'Ava X.', 120, false], [2, 'Ben X.', 75, false], [3, 'Cal X.', 60, true], [4, 'Newbie X.', 40, false],
+  expect(res.body.entries.map((e) => [e.rank, e.points, e.isYou])).toEqual([
+    [1, 120, false], [2, 75, false], [3, 60, true], [4, 40, false],
   ]);
+  // No class: the viewer sees their OWN name and nobody else's. Other
+  // students are handles ("Swift Otter 42"), the same one all week.
+  expect(res.body.entries[2].name).toBe('Cal X.');
+  const others = res.body.entries.filter((e) => !e.isYou).map((e) => e.name);
+  expect(others.join(' ')).not.toMatch(/Ava|Ben|Newbie|X\./);
+  others.forEach((n) => expect(n).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+ \d{2}$/));
+  expect((await get()).body.entries.map((e) => e.name)).toEqual(res.body.entries.map((e) => e.name));
   expect(res.body.you).toEqual({ rank: 3, name: 'Cal X.', points: 60 });
   expect(res.body.viewerStaff).toBe(false);
   // No class → ranked against every student, and the strip can say "of 4".

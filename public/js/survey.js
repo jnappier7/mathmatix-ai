@@ -65,6 +65,16 @@
     setupStarRating();
     sessionStartTime = Date.now();
 
+    // A sent message starts the quiet minute (see studentIsBusy).
+    const sendBtn = document.getElementById('send-button');
+    if (sendBtn) sendBtn.addEventListener('click', noteMessageSent, true);
+    const chatInput = document.getElementById('user-input');
+    if (chatInput) {
+      chatInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) noteMessageSent();
+      }, true);
+    }
+
     // Listen for problem completion events
     document.addEventListener('problemSolved', handleProblemSolved);
     document.addEventListener('milestoneReached', handleMilestone);
@@ -194,9 +204,44 @@
   }
 
   // Show survey modal
+  // A survey never lands on top of work. It waits (the 2-minute check asks
+  // again) while another dialog is up, while the student has typed something
+  // they have not sent, or in the minute after they last sent a message.
+  const QUIET_AFTER_SEND_MS = 60 * 1000;
+  const RETRY_MS = 20 * 1000;
+  let lastSentAt = 0;
+  let pendingTrigger = null;
+  let retryTimer = null;
+
+  function studentIsBusy() {
+    const blocking = document.querySelector(
+      '.actt-overlay, #tour-modal.is-visible, .modal-overlay.is-visible:not(#survey-modal)'
+    );
+    if (blocking && blocking.style.display !== 'none') return true;
+    const input = document.getElementById('user-input');
+    const typed = input && String(input.value || input.textContent || '').trim();
+    if (typed) return true;
+    return Date.now() - lastSentAt < QUIET_AFTER_SEND_MS;
+  }
+
+  function noteMessageSent() { lastSentAt = Date.now(); }
+
   function showSurvey(trigger) {
     if (!elements.modal || surveyShown) return;
+    if (trigger !== 'manual' && studentIsBusy()) {
+      // Ask again when they pause, rather than dropping the survey.
+      pendingTrigger = trigger || 'unknown';
+      if (!retryTimer) {
+        retryTimer = setInterval(function () {
+          if (surveyShown) { clearInterval(retryTimer); retryTimer = null; return; }
+          if (pendingTrigger && !studentIsBusy()) showSurvey(pendingTrigger);
+        }, RETRY_MS);
+      }
+      return;
+    }
 
+    if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+    pendingTrigger = null;
     surveyShown = true;
 
     // Apply quick mode if applicable
@@ -483,6 +528,8 @@
     show: () => showSurvey('manual'),
     hide: hideSurvey,
     init: initSurvey,
+    isBusy: studentIsBusy,
+    noteMessageSent: noteMessageSent,
     trackProblemSolved: () => {
       document.dispatchEvent(new CustomEvent('problemSolved'));
     },

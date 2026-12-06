@@ -109,11 +109,33 @@
       const data = await response.json();
       if (!data.tourCompleted && !data.tourDismissed) {
         // Delay so the page fully initializes first
-        setTimeout(showTour, 1500);
+        setTimeout(showTourOnArrival, 1500);
       }
     } catch (err) {
       console.error('[Tour] Status check failed:', err);
     }
+  }
+
+  // The tour is an introduction, so it waits its turn: a visitor who arrives
+  // from a public practice test is about to be shown their report, and one
+  // dialog on arrival is enough. It is offered on the next visit instead.
+  var GUEST_TEST_KEYS = ['mathmatix.actGuestTest', 'mathmatix.satGuestTest',
+    'mathmatix.psatGuestTest', 'mathmatix.preactGuestTest'];
+
+  function somethingElseIsUp() {
+    try {
+      for (var i = 0; i < GUEST_TEST_KEYS.length; i++) {
+        var raw = window.localStorage.getItem(GUEST_TEST_KEYS[i]);
+        if (raw && JSON.parse(raw).status === 'completed') return true;
+      }
+    } catch (e) { /* storage blocked: fall through to the DOM check */ }
+    var up = document.querySelector('.actt-overlay, .modal-overlay.is-visible:not(#tour-modal)');
+    return !!(up && up.style.display !== 'none');
+  }
+
+  function showTourOnArrival() {
+    if (somethingElseIsUp()) return;
+    showTour();
   }
 
   function showTour() {
@@ -183,7 +205,7 @@
   }
 
   // Public API
-  window.MathMatixTour = { show: showTour, init: initTour };
+  window.MathMatixTour = { show: showTour, init: initTour, showOnArrival: showTourOnArrival };
 
   // Auto-initialize
   if (document.readyState === 'loading') {

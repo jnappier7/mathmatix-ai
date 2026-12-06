@@ -350,6 +350,8 @@ function registerRoutes(app, { authLimiter, signupLimiter }) {
 
   // Public API routes (no auth required)
   app.use('/api/waitlist', waitlistRoutes);
+  // Contact form for people with no account (teacher requests, school licences).
+  app.use('/api/contact', require('../routes/contact'));
   app.use('/api/demo', demoRoutes);
   app.use('/api/trial-chat', trialChatLimiter, trialChatRoutes);
   app.use('/api/quiz', quizLimiter, quizRoutes);

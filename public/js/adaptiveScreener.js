@@ -747,12 +747,17 @@ function displayProblem(problem) {
  */
 function updateProgressFromProblem(progress) {
   const { current, target, percentComplete } = progress;
+  const over = Number(current) > Number(target);
 
   // Honest adaptive progress: the test length adapts, so show an
   // APPROXIMATE soft target with a tilde rather than a hard "N / 15" that
   // the test then blows past (QA P1-4). The "~" signals it can vary.
   if (elements.questionCount) {
-    elements.questionCount.textContent = `Question ${current} of ~${target}`;
+    // Past the soft target the count stops promising an end it has already
+    // missed ("Question 19 of ~15").
+    elements.questionCount.textContent = over
+      ? `Question ${current} · a few more to pin down your level`
+      : `Question ${current} of ~${target}`;
   }
 
   // Students don't see theta/confidence for privacy
@@ -760,7 +765,7 @@ function updateProgressFromProblem(progress) {
     elements.thetaDisplay.textContent = 'Finding your level...';
   }
   if (elements.confidenceBadge) {
-    elements.confidenceBadge.textContent = `${percentComplete}% Complete`;
+    elements.confidenceBadge.textContent = over ? 'Almost done' : `${percentComplete}% Complete`;
   }
 }
 

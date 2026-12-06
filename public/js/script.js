@@ -3528,28 +3528,38 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!container) return;
         if (container.querySelector('.consent-required-banner')) return;
 
+        // Its own colours: the shared system-error style put pink text on a
+        // pink card here, and this is the one message the student must read.
         const banner = document.createElement('div');
-        banner.className = 'message-container system-error consent-required-banner';
+        banner.className = 'message-container consent-required-banner';
         const msg = (errorData && errorData.message) ||
             'A parent or guardian needs to approve Mathmatix AI before tutoring can continue.';
-        banner.innerHTML = `<div class="message system-error" style="text-align:center;">
-            <i class="fas fa-user-shield" style="margin-right:6px;"></i>
-            <span></span><br>
-            <a href="/onboarding.html" class="btn btn-primary" style="display:inline-block; margin-top:10px;">Finish setting up</a>
+        banner.innerHTML = `<div class="message" role="alert" style="text-align:center; background:#fff8e1; color:#3d2f00; border:1px solid #e0b100; border-radius:12px; padding:16px;">
+            <i class="fas fa-user-shield" style="margin-right:6px;" aria-hidden="true"></i>
+            <strong></strong>
+            <div style="margin-top:6px; font-size:.92rem;">The next screen shows what is still needed and how a parent can approve.</div>
+            <a href="/onboarding.html" class="btn btn-primary" style="display:inline-block; margin-top:12px;">See what's needed</a>
         </div>`;
-        banner.querySelector('span').textContent = msg;
+        banner.querySelector('strong').textContent = msg;
         container.appendChild(banner);
         container.scrollTop = container.scrollHeight;
 
+        // Nothing on this account works until a parent approves, so a trial
+        // countdown across the top is noise (and it covered the header).
+        const trialBanner = document.getElementById('trial-banner');
+        if (trialBanner) trialBanner.remove();
+
         const sendBtn = document.getElementById('send-button');
-        const chatInput = document.getElementById('chat-input');
+        const chatInput = document.getElementById('user-input');
         if (sendBtn) {
             sendBtn.disabled = true;
             sendBtn.title = 'Approval needed to continue';
         }
         if (chatInput) {
-            chatInput.disabled = true;
-            chatInput.placeholder = 'Approval needed to continue';
+            // A contenteditable div has no `disabled`.
+            chatInput.setAttribute('contenteditable', 'false');
+            chatInput.setAttribute('aria-disabled', 'true');
+            chatInput.setAttribute('data-placeholder', 'Approval needed to continue');
         }
     }
 
