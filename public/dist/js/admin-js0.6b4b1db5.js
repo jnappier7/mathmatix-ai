@@ -4612,7 +4612,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         } catch (error) {
             console.error('Error loading survey responses:', error);
             document.getElementById('surveyResponsesTableBody').innerHTML =
-                '<tr><td colspan="11" style="text-align: center; color: #e74c3c;">Failed to load survey responses</td></tr>';
+                '<tr><td colspan="8" style="text-align: center; color: #e74c3c;">Failed to load survey responses</td></tr>';
         }
     }
 
@@ -4677,7 +4677,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #e0e0e0;">
                         <div style="display: flex; align-items: center; gap: 10px;">
                             <i class="fas ${icon}" style="color: ${color}; font-size: 1.2em;"></i>
-                            <span style="text-transform: capitalize; font-weight: 500;">${experience}</span>
+                            <span style="text-transform: capitalize; font-weight: 500;">${escapeHtml(experience)}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 10px;">
                             <div style="background: ${color}; color: white; padding: 4px 12px; border-radius: 12px; font-size: 0.9em; font-weight: bold;">
@@ -4697,28 +4697,47 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!tbody) return;
 
         if (responses.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="11" style="text-align: center; color: #999;">No survey responses yet</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #999;">No survey responses yet</td></tr>';
             return;
         }
 
+        // Comments are shown IN FULL, on a row of their own under the
+        // numbers. They used to be cut to 40-50 characters with the rest in a
+        // hover tooltip, which a phone cannot open. Everything a user typed is
+        // escaped. On a phone the stylesheet turns each response into a card
+        // (admin-dashboard.html, ".survey-table").
+        const cell = (label, html, extra = '') =>
+            `<td data-label="${label}"${extra}><span>${html}</span></td>`;
+        const centered = ' style="text-align: center;"';
+        const comment = (label, text) => {
+            const t = String(text == null ? '' : text).trim();
+            return t
+                ? `<div class="survey-comment"><b>${label}</b><span>${escapeHtml(t)}</span></div>`
+                : '';
+        };
+
         tbody.innerHTML = responses.map(r => {
             const date = new Date(r.submittedAt).toLocaleString();
-            const rating = r.rating ? `${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}` : '-';
+            const stars = Math.max(0, Math.min(5, Math.round(Number(r.rating) || 0)));
+            const rating = stars ? `${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}` : '-';
+            const outOf = (v, n) => (v !== null && v !== undefined && v !== ''
+                ? `${escapeHtml(v)} / ${n}` : '-');
+            const comments = comment('Feedback', r.feedback)
+                + comment('Bugs', r.bugs)
+                + comment('Features', r.features);
 
             return `
-                <tr>
-                    <td style="white-space: nowrap;">${date}</td>
-                    <td>${r.userName || 'Unknown'}<br><small style="color: #666;">${r.userEmail || ''}</small></td>
-                    <td style="text-align: center;">${rating}</td>
-                    <td>${r.experience || '-'}</td>
-                    <td style="text-align: center;">${r.helpfulness || '-'} / 5</td>
-                    <td style="text-align: center;">${r.difficulty || '-'} / 5</td>
-                    <td style="text-align: center;">${r.willingness !== null && r.willingness !== undefined ? r.willingness + ' / 10' : '-'}</td>
-                    <td style="text-align: center;">${r.sessionDuration || '-'}</td>
-                    <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis;" title="${r.feedback || ''}">${r.feedback ? r.feedback.substring(0, 50) + (r.feedback.length > 50 ? '...' : '') : '-'}</td>
-                    <td style="max-width: 150px; overflow: hidden; text-overflow: ellipsis;" title="${r.bugs || ''}">${r.bugs ? r.bugs.substring(0, 40) + (r.bugs.length > 40 ? '...' : '') : '-'}</td>
-                    <td style="max-width: 150px; overflow: hidden; text-overflow: ellipsis;" title="${r.features || ''}">${r.features ? r.features.substring(0, 40) + (r.features.length > 40 ? '...' : '') : '-'}</td>
+                <tr class="survey-row${comments ? ' has-comments' : ''}">
+                    ${cell('Date', escapeHtml(date), ' style="white-space: nowrap;"')}
+                    ${cell('User', `${escapeHtml(r.userName || 'Unknown')}<br><small style="color: #666;">${escapeHtml(r.userEmail || '')}</small>`)}
+                    ${cell('Rating', rating, centered)}
+                    ${cell('Experience', escapeHtml(r.experience || '-'))}
+                    ${cell('Helpfulness', outOf(r.helpfulness, 5), centered)}
+                    ${cell('Difficulty', outOf(r.difficulty, 5), centered)}
+                    ${cell('Willingness', outOf(r.willingness, 10), centered)}
+                    ${cell('Session (min)', escapeHtml(r.sessionDuration || '-'), centered)}
                 </tr>
+                ${comments ? `<tr class="survey-comments"><td colspan="8">${comments}</td></tr>` : ''}
             `;
         }).join('');
     }
