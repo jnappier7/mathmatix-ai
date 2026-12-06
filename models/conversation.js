@@ -132,6 +132,10 @@ const conversationSchema = new Schema({
         type: String,
         default: null
     },
+    // Started as the homepage preview and carried into a new account at signup
+    // (routes/signup.js). The tutor is told so: the problem and the student's
+    // steps are already in the messages, written with a different tutor.
+    carriedFromPreview: { type: Boolean, default: false },
     isAssessment: {
         type: Boolean,
         default: false

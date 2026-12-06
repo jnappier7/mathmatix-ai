@@ -243,8 +243,18 @@ router.get('/status', isAuthenticated, async (req, res) => {
     try {
         const user = await User.findById(req.user._id).select('learningProfile.rapportBuildingComplete learningProfile.rapportAnswers');
 
+        // An account created before signup started skipping rapport for a
+        // carried preview: the conversation itself says they are mid-problem.
+        let carried = false;
+        if (!user.learningProfile?.rapportBuildingComplete) {
+            const owner = await User.findById(req.user._id).select('activeConversationId').lean();
+            if (owner?.activeConversationId) {
+                carried = !!(await Conversation.exists({ _id: owner.activeConversationId, carriedFromPreview: true, isActive: true }));
+            }
+        }
+
         res.json({
-            rapportComplete: user.learningProfile?.rapportBuildingComplete || false,
+            rapportComplete: carried || user.learningProfile?.rapportBuildingComplete || false,
             rapportAnswers: user.learningProfile?.rapportAnswers || {}
         });
     } catch (error) {

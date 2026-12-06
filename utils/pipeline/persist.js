@@ -726,8 +726,16 @@ async function persist(params) {
   // A problem is still open after this turn (a step, a hint, a question) when
   // one was pinned or in progress and the turn did not finish it. The standing
   // "go review X" nudges wait for the gap between problems.
+  //
+  // Also mid-problem: the tutor just asked the student something. A problem the
+  // student typed into chat is not always pinned by this point in its first
+  // turn, and a "2 daily quests remaining" card landed on top of the question
+  // they were about to answer (external QA, 2026-12-06).
+  // Ends on a question mark, give or take closing punctuation, markup or an emoji.
+  const tutorAskedSomething = /\?[^\p{L}\p{N}?]{0,8}$/u.test(String(responseText || '').trim());
   const midProblem = !results.problemAnswered
-    && !!(pinnedProblemTex || conversation.lastProblemState || conversation.boardLedger?.current);
+    && (tutorAskedSomething
+      || !!(pinnedProblemTex || conversation.lastProblemState || conversation.boardLedger?.current));
   results.nextActions = getNextActions(user, {
     leveledUp: results.leveledUp || false,
     badgeEarned: !!results.badgeAwarded,

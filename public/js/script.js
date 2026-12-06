@@ -2383,6 +2383,9 @@ document.addEventListener("DOMContentLoaded", () => {
         return wrap.children.length ? wrap : null;
     }
 
+    // Set only while history is being replayed (updateChatForSession).
+    let historyAuthorTutorId = null;
+
     function appendMessage(text, sender, graphData = null, isMasteryQuiz = false, attachments = null, sentAt = null) {
         if (!text && !graphData && !(attachments && attachments.length)) return;
 
@@ -2396,8 +2399,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (sender === 'ai' && currentUser && currentUser.selectedTutorId) {
             const avatar = document.createElement("div");
             avatar.className = "message-avatar";
-            const tutor = TUTOR_CONFIG[currentUser.selectedTutorId] || TUTOR_CONFIG.default;
-            const portraitSrc = (window.getTutorPortraitSrc && window.getTutorPortraitSrc(currentUser.selectedTutorId)) || `/images/tutor_avatars/${tutor.image}`;
+            // A replayed message keeps the face of the tutor who wrote it: a
+            // conversation carried over from the homepage preview was written
+            // by another tutor, and it showed the new tutor's portrait beside
+            // "I'm Mr. Nappier".
+            const authorId = (historyAuthorTutorId && TUTOR_CONFIG[historyAuthorTutorId]) ? historyAuthorTutorId : currentUser.selectedTutorId;
+            const tutor = TUTOR_CONFIG[authorId] || TUTOR_CONFIG.default;
+            const portraitSrc = (window.getTutorPortraitSrc && window.getTutorPortraitSrc(authorId)) || `/images/tutor_avatars/${tutor.image}`;
             avatar.innerHTML = `<img src="${portraitSrc}" alt="${tutor.name}" />`;
             messageContainer.appendChild(avatar);
         }
@@ -6549,7 +6557,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
                 const before = chatBox.lastElementChild;
-                appendMessage(content, sender, null, false, histAttachments, msg.timestamp || null);
+                historyAuthorTutorId = sender === 'ai' ? (msg.tutorId || null) : null;
+                try {
+                    appendMessage(content, sender, null, false, histAttachments, msg.timestamp || null);
+                } finally {
+                    historyAuthorTutorId = null;
+                }
                 if (hasVisuals && window.inlineChatVisuals && chatBox.lastElementChild !== before) {
                     const el = chatBox.lastElementChild;
                     setTimeout(() => {

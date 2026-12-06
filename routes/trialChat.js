@@ -126,6 +126,17 @@ function tutorSaidThis(req, text) {
   return transcript.some((m) => m.role === 'assistant' && m.content === needle);
 }
 
+// The opening greeting is recorded once, at the top. The landing page asks for a
+// greeting on every load, so a visitor who looked at pricing and came back had
+// a second "welcome, give me a problem" appended AFTER their work — and that
+// was the last thing the signed-in tutor read when the conversation was carried
+// into the new account.
+function appendTrialGreeting(req, content, tutorId = null) {
+  const t = req.session && req.session.trialTranscript;
+  if (Array.isArray(t) && t.length > 0) return;
+  appendTrialTranscript(req, 'assistant', content, tutorId);
+}
+
 function appendTrialTranscript(req, role, content, tutorId = null) {
   if (!req.session || !content) return;
   if (!Array.isArray(req.session.trialTranscript)) req.session.trialTranscript = [];
@@ -331,6 +342,7 @@ RULES:
 - 2-3 sentences. Warm, natural, and specific to your voice — personality, catchphrase style, cultural voice.
 - Beat 3 is a PROMISE, not an interview. Do NOT ask their name, grade, school, interests, or anything else about them. They are anonymous: anything they told you now would go nowhere, and questions in front of help are friction at the worst possible moment. You learn how they think by doing math WITH them, so get to the math.
 - Never say "trial", "preview", "demo", "free", or anything about limits. You are their tutor, not a sample of one.
+- The reader may be a frustrated high schooler or their parent. Do not promise math will be "easy" or "fun", do not call anything "cool" or "awesome", no ALL CAPS, at most one exclamation mark. Sound like a good teacher greeting a student at the door.
 - ALL math references must use LaTeX: \\( x \\) for inline.
 - Do NOT use bold, headers, or markdown formatting.`
       },
@@ -349,7 +361,7 @@ RULES:
 
     // Count this as a turn
     bumpTrialTurns(req);
-    appendTrialTranscript(req, 'assistant', greeting, tutorId);
+    appendTrialGreeting(req, greeting, tutorId);
 
     res.json({ greeting, turnsRemaining: Math.max(0, MAX_TURNS - (serverTurns + 1)) });
 
@@ -369,7 +381,7 @@ RULES:
     const fallbackGreeting = fallbacks[req.body?.tutorId] || "Hey! Got a math question? Pick one of the suggestions below to get started!";
     // Carried too — from the visitor's side this IS the opening message, and a
     // restored conversation that silently starts at turn two is worse than none.
-    appendTrialTranscript(req, 'assistant', fallbackGreeting, req.body?.tutorId || null);
+    appendTrialGreeting(req, fallbackGreeting, req.body?.tutorId || null);
     res.json({ greeting: fallbackGreeting });
   }
 });
@@ -734,3 +746,4 @@ module.exports.safetyReplyAtGate = safetyReplyAtGate;
 // of a literal. tests/integration/trialChatGate.test.js used to hardcode 4, so
 // raising the cap failed it for the one reason that is not a bug.
 module.exports.MAX_TURNS = MAX_TURNS;
+module.exports.appendTrialGreeting = appendTrialGreeting;
