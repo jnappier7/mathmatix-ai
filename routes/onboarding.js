@@ -126,6 +126,9 @@ router.get('/status', (req, res) => {
     needsDob: userHasRole(u, 'student') && age === null,
     ...consentFlagsFor(u, age),
     hasParentalConsent: !!u.hasParentalConsent,
+    // Linked to a parent who has not approved yet: the page says "waiting",
+    // not "enter a code" a second time.
+    parentLinked: Array.isArray(u.parentIds) && u.parentIds.length > 0,
     onboarding: {
       completed:      !!ob.completed,
       intentCategory: ob.intentCategory || null,

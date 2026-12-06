@@ -347,6 +347,22 @@
       // Under-13 → COPPA invite code only (legally required, email alone is
       // not verifiable parental consent).
       showStage(stageCoppa);
+      if (s.parentLinked) {
+        // Already linked: the missing piece is the parent's approval, which
+        // they give from the email we sent or from their parent dashboard.
+        const lead = stageCoppa.querySelector('.onboarding-response-text');
+        if (lead) {
+          lead.textContent = 'You\u2019re linked to your parent. Now they need to approve Mathmatix for you.';
+          const small = document.createElement('small');
+          small.style.cssText = 'display:block; color:var(--clr-text-dim,#5b6876); font-weight:400; font-size:.9rem; margin-top:.25rem;';
+          small.textContent = 'Ask them to open the email we sent, or to sign in and approve you on their parent dashboard. Then come back and reload this page.';
+          lead.appendChild(small);
+        }
+        const box = stageCoppa.querySelector('.onboarding-answer-box');
+        const actions = stageCoppa.querySelector('.onboarding-actions');
+        if (box) box.style.display = 'none';
+        if (actions) actions.style.display = 'none';
+      }
       return;
     }
 
@@ -637,6 +653,14 @@
         if (!data) return;
 
         if (data.authenticated && data.onboarding && data.onboarding.completed) {
+          // Answered the questions but a gate is still open (birthday, a
+          // parent's approval, a teen's own consent): this page is where that
+          // is finished. Bouncing to chat made the chat's "Finish setting up"
+          // button a loop — chat blocks, sends them here, here sends them back.
+          if (data.needsDob || data.needsParentalConsent || data.needsSelfConsent) {
+            advanceStage(data);
+            return;
+          }
           window.location.replace('/chat.html');
           return;
         }
