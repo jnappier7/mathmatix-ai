@@ -25,9 +25,8 @@ async function generateSummary(messageLog, studentProfile) {
         throw new Error("A student profile is required to generate a summary.");
     }
 
-    // What the log can back (see "GROUNDING" in summaryText.js). The archive
-    // job stores this text as the conversation's summary and then drops the
-    // messages, so nothing invented here can ever be checked afterwards.
+    // What the log can back (see "GROUNDING" in summaryText.js). This
+    // text is stored as the conversation's summary and read by teachers.
     const stats = calculateProblemStats(messageLog);
     const studentTurns = studentTurnsOf(messageLog);
     const topic = detectTopic(messageLog);
@@ -103,7 +102,7 @@ async function generateSummary(messageLog, studentProfile) {
             transcript: transcriptLines(messageLog), topic, attempted: stats.attempted, correct: stats.correct, struggled,
         });
         if (unbacked.length) {
-            console.warn('Archive summary rejected as unsupported:', unbacked.join(', '));
+            console.warn('Summary rejected as unsupported:', unbacked.join(', '));
             return fallback;
         }
         return summary;

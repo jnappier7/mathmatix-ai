@@ -469,7 +469,7 @@ npm run seed:all:dry   # preflight + plan, no writes
   low (~25%) — raise for new critical code (auth, IRT, mastery, billing).
 - **Deploy**: Render builds the `Dockerfile` (Node-slim + Puppeteer headless-shell + Python3/matplotlib;
   build-time Puppeteer smoke test). `render.yaml` is **reference/doc only** — the live service and the
-  two cron jobs (`weeklyDigest`, `archiveOldConversations`) are configured manually in the Render dashboard.
+  cron jobs (`weeklyDigest`, item calibration) are configured manually in the Render dashboard.
 - **Local setup**: see `docs/LOCAL_SETUP.md`. Needs Mongo + the boot env vars; use Stripe CLI for webhooks.
 - **scripts/** (85): seeding, problem/skill **generation + QA** (huge `generate*.js`), distractor fixes,
   dedup/cleanup, migrations, IRT calibration, crons. Many are wired as `npm run …` aliases — check
@@ -790,7 +790,7 @@ npm run seed:all:dry   # preflight + plan, no writes
   sentences on what was "mastered or struggled with" for any conversation with one message in it, a
   tutor greeting included. Three generators write summaries — `activitySummarizer.generateSessionSummary`
   (session end; read by parents, teachers, admin), `generateLiveSummary` (live feed) and
-  `summaryService.generateSummary` (the archive job, which then DROPS the messages) — and all three
+  `summaryService.generateSummary` (`POST /api/summary`) — and all three
   now (a) make no model call when the student sent nothing, (b) share one set of prompt rules
   (`groundingRules`), and (c) run the reply through `summaryText.unsupportedClaims`: praise needs an
   answer graded correct, trouble needs a graded wrong answer or a detected struggle, every number
@@ -799,6 +799,15 @@ npm run seed:all:dry   # preflight + plan, no writes
   a true sentence may be rejected, an unbacked verdict or count never passes. They cannot tell a
   wrong TOPIC in words from a right one. Add a new summary writer through these, and add every
   invented summary seen in production to `tests/unit/summaryGrounding.test.js`.
+- **Nothing may shorten a transcript (2026-12-06).** `scripts/archiveOldConversations.js` (a daily
+  Render cron) replaced the whole message history of any conversation idle 24 hours with a summary
+  and marked it inactive — against the 12-month retention `utils/dataRetention.js` publishes, the
+  FERPA export's "all conversations and message history", the transcript viewers, a course's one
+  long conversation and the `problemResult` stamps grading counts are read from. The script, its
+  `cron:archive` alias and the `render.yaml` entry are gone; the Render service has to be deleted in
+  the dashboard. Idle conversations get their summary from `sessionService.cleanupStaleSessions`,
+  which leaves the messages alone. The only code that may remove messages is the retention sweep
+  and the delete-my-data path. Pinned by `tests/unit/transcriptsAreKept.test.js`.
 - **IEP is split** (collection + cached copy on user) — update both / sync on read.
 - **`learningProfile.growthCheckHistory` has exactly ONE writer** — the `isGrowth` block in
   `routes/screener.js` `/complete`. Nine places read it (parent ×3, teacher ×3, admin ×2,

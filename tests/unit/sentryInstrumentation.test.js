@@ -44,8 +44,9 @@ describe('Sentry instrumentation wiring', () => {
             .split('\n')
             .filter((l) => l.includes('dockerCommand:') && l.includes('scripts/'));
 
-        // Both crons (weekly digest, conversation archival) must be covered.
-        expect(cronCommands.length).toBeGreaterThanOrEqual(2);
+        // The weekly digest. (Conversation archival was a second one until
+        // the job was removed, 2026-12-06 — tests/unit/transcriptsAreKept.test.js.)
+        expect(cronCommands.length).toBeGreaterThanOrEqual(1);
         cronCommands.forEach((line) => {
             expect(line).toContain('--require ./instrument.js');
         });

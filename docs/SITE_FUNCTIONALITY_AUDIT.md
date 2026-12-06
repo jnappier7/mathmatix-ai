@@ -1005,13 +1005,8 @@ Each module (JSON) contains:
 | `dev` | `nodemon server.js` | Development with auto-reload |
 | `test` | `echo "Error: no test specified" && exit 1` | Placeholder |
 | `cron:weekly-digest` | `node scripts/weeklyDigest.js` | Weekly summary emails |
-| `cron:archive` | `node scripts/archiveOldConversations.js` | Archive old conversations |
 
 ### Cron Jobs (Scripts)
-
-**File:** `scripts/archiveOldConversations.js`
-- Archives conversations older than threshold
-- Prevents database bloat
 
 **File:** `scripts/weeklyDigest.js`
 - Generates weekly progress reports
