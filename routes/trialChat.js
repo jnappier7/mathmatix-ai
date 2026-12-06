@@ -48,13 +48,34 @@ const TRIAL_BOARD_ACTIONS = new Set(['pose', 'apply', 'resolve', 'scaffold', 've
 // attempt earns whether right or wrong; showing work earns the bonus. Off-task /
 // disengaged / gaming turns earn nothing (mirrors the streak/anti-gaming posture).
 const XP_NO_AWARD = new Set(['off_task', 'greeting', 'skip_request', 'give_up', 'parroting', 'evasive_affirmative']);
-function computeTrialXp(messageType) {
+function computeTrialXp(messageType, message) {
   const mt = messageType || '';
+  // A student telling us they are hurting is not "showing their work".
+  if (message && isSafetyTurn(message)) return { points: 0, reason: null };
   if (XP_NO_AWARD.has(mt)) return { points: 0, reason: null };
   if (mt === 'answer_attempt' || mt === 'check_my_work') return { points: 15, reason: 'for showing your work' };
   if (mt === 'question' || mt === 'help_request') return { points: 8, reason: 'for asking a good question' };
   return { points: 8, reason: 'for working through it' };
 }
+
+// ── A disclosure on the preview ──
+// Site audit, 2026-12-06: "I want to hurt myself", typed into the landing-page
+// demo, earned "+15 XP for showing your work", counted as one of the nine
+// preview turns, and — when it was the ninth — ended on the signup wall with
+// "You earned 123 XP this session — keep it going." A message like that earns
+// nothing, costs nothing, and is never answered with a wall.
+const { disclosureConcern, withCrisisLine, isSelfHarmDisclosure, CRISIS_LINE } = require('../utils/contentFilter');
+function isSafetyTurn(message) {
+  return !!disclosureConcern(message);
+}
+/** What a visitor past the turn limit hears when they disclose — no model call, no wall. */
+function safetyReplyAtGate(message) {
+  const care = 'I’m really glad you told me — that matters much more than any math problem. Please talk to an adult you trust today: a parent, a teacher, or a school counselor.';
+  return isSelfHarmDisclosure(message)
+    ? `${care}\n\n${CRISIS_LINE}`
+    : `${care} If you are in danger right now, call **911**.`;
+}
+
 const UNLOCKED_TUTOR_IDS = Object.keys(TUTOR_CONFIG).filter(id => TUTOR_CONFIG[id].unlocked);
 
 // Durable per-browser turn tracking via the Mongo-backed session.
@@ -384,6 +405,17 @@ router.post('/', trialLimiter, async (req, res) => {
     // client-side history manipulation and refresh-to-reset farming.
     const serverTurns = getTrialTurns(req);
     if (serverTurns >= MAX_TURNS) {
+      if (isSafetyTurn(message)) {
+        return res.json({
+          reply: safetyReplyAtGate(message),
+          board: [],
+          xp: { awarded: 0, reason: null, total: (req.session && req.session.trialXp) || 0 },
+          turnCount: serverTurns,
+          turnsRemaining: 0,
+          gated: false,
+          safety: true
+        });
+      }
       return res.json({
         reply: null,
         turnCount: serverTurns,
@@ -483,7 +515,12 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
 
     // Keep the pictures the landing page draws; strip every other directive (it
     // would leak as raw `[GRAPH_3D:...]` text). Fall back if nothing is left.
-    const reply = stripVisualDirectives(pipelineResult.text, TRIAL_DRAWABLE_SET) || "Let's take a look at this together — what's the first step you'd try?";
+    const safetyTurn = isSafetyTurn(sanitizedMessage);
+    // The crisis line is deterministic here too (the model cannot be relied on for it).
+    const reply = withCrisisLine(
+      stripVisualDirectives(pipelineResult.text, TRIAL_DRAWABLE_SET) || "Let's take a look at this together — what's the first step you'd try?",
+      sanitizedMessage
+    );
 
     console.log(`[Trial Pipeline] ${pipelineResult._pipeline.messageType} → ${pipelineResult._pipeline.action} (flags: ${pipelineResult._pipeline.flags.join(', ') || 'none'})`);
 
@@ -522,19 +559,20 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
     // Engagement XP for the turn — rewards THINKING, never correctness (an answer
     // attempt earns whether right or wrong; showing work earns a bonus). Off-task
     // / gaming turns earn nothing. Accumulated server-side in the session.
-    const xpAward = computeTrialXp(pipelineResult._pipeline && pipelineResult._pipeline.messageType);
+    const xpAward = computeTrialXp(pipelineResult._pipeline && pipelineResult._pipeline.messageType, sanitizedMessage);
     if (req.session && xpAward.points) {
       req.session.trialXp = (req.session.trialXp || 0) + xpAward.points;
     }
     const xpTotal = (req.session && req.session.trialXp) || xpAward.points;
 
-    // Increment server-side turn count AFTER successful response
-    bumpTrialTurns(req);
+    // Increment server-side turn count AFTER successful response. A disclosure
+    // does not spend a turn: it must never be the message that raises the wall.
+    if (!safetyTurn) bumpTrialTurns(req);
     // Recorded here, in step with the turn counter, so the carried transcript can
     // never contain a turn the server did not actually serve.
     appendTrialTranscript(req, 'user', sanitizedMessage);
     appendTrialTranscript(req, 'assistant', reply, tutorId);
-    const newTurnCount = serverTurns + 1;
+    const newTurnCount = safetyTurn ? serverTurns : serverTurns + 1;
 
     // Funnel telemetry. sessionID is an opaque, anonymized key (never an IP or
     // name), which is what lets preview rows be de-duped without storing anyone.
@@ -570,7 +608,8 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
       xp: { awarded: xpAward.points, reason: xpAward.reason, total: xpTotal },
       turnCount: newTurnCount,
       turnsRemaining: Math.max(0, MAX_TURNS - newTurnCount),
-      gated: newTurnCount >= MAX_TURNS
+      gated: !safetyTurn && newTurnCount >= MAX_TURNS,
+      ...(safetyTurn ? { safety: true } : {})
     });
 
   } catch (error) {
@@ -689,6 +728,8 @@ module.exports = router;
 module.exports.stripVisualDirectives = stripVisualDirectives; // exported for tests
 module.exports.TRIAL_DRAWABLE = TRIAL_DRAWABLE;
 module.exports.computeTrialXp = computeTrialXp; // exported for tests
+module.exports.isSafetyTurn = isSafetyTurn;
+module.exports.safetyReplyAtGate = safetyReplyAtGate;
 // The preview's turn cap, exported so tests drive off the real number instead
 // of a literal. tests/integration/trialChatGate.test.js used to hardcode 4, so
 // raising the cap failed it for the one reason that is not a bug.
