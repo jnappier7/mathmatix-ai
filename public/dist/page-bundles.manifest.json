@@ -161,7 +161,7 @@
     ],
     "js": [
       {
-        "src": "/dist/js/admin-js0.8d85ac65.js",
+        "src": "/dist/js/admin-js0.6b4b1db5.js",
         "files": [
           "/js/analyticsCharts.js",
           "/js/admin-analytics.js",
