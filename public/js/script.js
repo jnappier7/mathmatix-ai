@@ -1485,7 +1485,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ isGreeting: true, timezone: browserTimezone(), returningFrom: from || 'course', courseName: courseName || undefined }),
+                body: JSON.stringify({ isGreeting: true, returningFrom: from || 'course', courseName: courseName || undefined, timezone: browserTimezone() }),
             });
             const data = await res.json();
             showThinkingIndicator(false);
