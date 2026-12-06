@@ -264,6 +264,7 @@ router.post('/', ensureNotAuthenticated, signupValidation, handleValidationError
                         ...(m.tutorId ? { tutorId: m.tutorId } : {}),
                     })),
                     lastActivity: new Date(),
+                    carriedFromPreview: true,
                 });
                 // Both resolution paths: some surfaces read the user's pointer,
                 // others take the most recent active conversation.

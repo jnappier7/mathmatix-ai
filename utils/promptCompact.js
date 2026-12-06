@@ -941,6 +941,10 @@ ${typeof curriculumContext === 'string' ? curriculumContext : JSON.stringify(cur
     if (conversationContext.courseSession) convParts.push(`Course: ${conversationContext.courseSession.courseName || 'Active course session'}`);
     // Enrolled, but this is general chat — not the lesson. Name it, don't start it.
     else if (conversationContext.enrolledCourse) convParts.push(`${firstName} is enrolled in ${conversationContext.enrolledCourse.courseName || 'a course'} but this is general tutoring, not the course lesson — do NOT start or resume the course here. If they ask about it, say they can open it from My Courses.`);
+    if (conversationContext.carriedPreview) {
+      const prev = conversationContext.carriedPreview.previousTutorName;
+      convParts.push(`${firstName} just created their account. The earlier messages in this conversation are from the homepage preview${prev ? `, where they were working with ${prev}` : ''}. The problem they brought and every step they have taken are ALREADY in those messages. Pick up exactly where that work stopped: read the problem and their steps from the conversation, respond to what they just said about it, and never ask them to restate or retype the problem or a step that is already there.${prev ? ` You are not ${prev}; do not speak as them or re-introduce the product.` : ''}`);
+    }
     if (convParts.length) parts.push(`--- CONVERSATION CONTEXT ---\n${convParts.join('\n')}`);
   }
 

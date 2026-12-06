@@ -1357,6 +1357,17 @@ async function runStudentTurn(req, res) {
             };
         }
 
+        // Carried over from the homepage preview: tell the tutor the problem is
+        // already on the page. Without this the signed-in tutor asked a new
+        // student to retype an equation sitting directly above its own reply.
+        if (activeConversation.carriedFromPreview && !conversationContextForPrompt?.courseSession) {
+            conversationContextForPrompt = conversationContextForPrompt || {};
+            const previewTutorId = (activeConversation.messages.find(m => m.role === 'assistant' && m.tutorId) || {}).tutorId;
+            conversationContextForPrompt.carriedPreview = {
+                previousTutorName: (previewTutorId && TUTOR_CONFIG[previewTutorId] && TUTOR_CONFIG[previewTutorId].name) || null,
+            };
+        }
+
         // Inject few-shot examples for new conversations to teach visual command usage
         formattedMessagesForLLM = injectFewShotExamples(formattedMessagesForLLM);
 
@@ -3332,6 +3343,8 @@ async function handleGreetingRequest(req, res, userId) {
                     role: m.role,
                     content: m.content,
                     timestamp: m.timestamp || null,
+                    // Who wrote it, so the page shows that tutor's face.
+                    tutorId: m.role === 'assistant' ? (m.tutorId || null) : null,
                     workCheckId: m.workCheckId || null,
                     // Servable refs only — continuity payload stays server-side.
                     ...(Array.isArray(m.attachments) && m.attachments.length > 0
