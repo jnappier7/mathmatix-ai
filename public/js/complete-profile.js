@@ -289,6 +289,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             const data = await res.json();
             currentUser = data.user;
             populateProfileForm(currentUser);
+            // Only now is every field this account needs on the page.
+            const submitBtn = document.getElementById('profile-submit');
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.removeAttribute('aria-busy');
+                submitBtn.textContent = 'Let’s Go!';
+            }
             return currentUser;
         } catch (error) {
             console.error('Error fetching current user:', error);

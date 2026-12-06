@@ -57,6 +57,18 @@ describe('the signed-in tutor is told the conversation was carried over', () => 
   });
 });
 
+describe('a student who arrives mid-problem goes straight to the tutor', () => {
+  test('signup ends the get-to-know-you flow for a carried conversation', () => {
+    const signup = read('routes/signup.js');
+    const at = signup.indexOf('carriedFromPreview: true');
+    expect(signup.slice(at, at + 1200)).toMatch(/rapportBuildingComplete = true/);
+  });
+
+  test('the status the chat page reads says so for accounts made before that', () => {
+    expect(read('routes/rapportBuilding.js')).toMatch(/carriedFromPreview: true, isActive: true/);
+  });
+});
+
 describe('a replayed message keeps its author', () => {
   test('the continued-session payload names the tutor and the page uses it', () => {
     expect(read('routes/chat.js')).toMatch(/tutorId: m\.role === 'assistant' \? \(m\.tutorId \|\| null\) : null/);

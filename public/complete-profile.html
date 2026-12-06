@@ -32,11 +32,6 @@
           <div class="stepper-circle">2</div>
           <span class="stepper-label">Tutor</span>
         </div>
-        <div class="stepper-connector"></div>
-        <div class="stepper-step">
-          <div class="stepper-circle">3</div>
-          <span class="stepper-label">Avatar</span>
-        </div>
       </div>
 
       <h1>Complete Your Profile</h1>
@@ -197,7 +192,10 @@
           </div>
         </div>
 
-        <button type="submit" class="submit-btn btn-primary">Let’s Go!</button>
+        <!-- Enabled by complete-profile.js once the account has loaded: until then
+             the birthday and grade fields are not on the page, and a click was
+             answered with "date of birth is required" for a field nobody could see. -->
+        <button type="submit" class="submit-btn btn-primary" id="profile-submit" disabled aria-busy="true">Loading…</button>
       </form>
     </div>
   </main>
@@ -211,7 +209,7 @@
 
   <script src="/js/logout.js"></script>
   <script src="/js/csrf.js"></script>
-  <script src="/js/complete-profile.js?v=20260930"></script>
+  <script src="/js/complete-profile.js?v=20261206"></script>
   <script src="/js/ux-enhancements.js"></script>
 </body>
 </html>
