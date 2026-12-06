@@ -1766,7 +1766,7 @@
             ${rushed ? `<div class="actt-rushed">${escapeHtml(rushed)}<br><span style="font-weight:400">A practice score only means something at test pace. Take it again with the full ${escapeHtml(String(r.timeLimitMinutes || this.exam.minutes))} minutes for a real estimate.</span></div>` : this._rangeHtml(r)}
             ${this._routeHtml(r)}
             <div class="actt-sub">${r.rawScore}/${r.totalItems} correct · ${r.accuracy}%${r.durationMinutes != null ? ' · ' + r.durationMinutes + (r.timeLimitMinutes ? ` of ${r.timeLimitMinutes}` : '') + ' min' : ''}</div>
-            ${r.plannedSkills ? `<div style="font-size:13px;color:#8b6fd6;margin-top:2px">✓ Your tutor will now focus on your ${r.plannedSkills} weakest skill${r.plannedSkills > 1 ? 's' : ''}.</div>` : ''}
+            ${plannedLine(r)}
           </div>
           <div style="max-width:520px;margin:0 auto">${cats}</div>`;
     }
@@ -2428,6 +2428,19 @@
   // submitted in under a quarter of its time limit; null otherwise. The
   // server sends `rushed` (utils/rushedAttempt.js); an older server's report
   // is judged from its rounded minutes.
+  // "Your tutor will focus on…" must agree with the list printed under it:
+  // the plan takes at most 8 skills, the report lists every skill missed.
+  function plannedLine(r) {
+    const planned = Number(r && r.plannedSkills) || 0;
+    if (!planned) return '';
+    const listed = Array.isArray(r.weakSkills) ? r.weakSkills.length : planned;
+    const text = listed > planned
+      ? `Your tutor will start with the ${planned} skills that cost you the most.`
+      : (planned === 1 ? 'Your tutor will now focus on the skill you missed.'
+        : `Your tutor will now focus on these ${planned} skills.`);
+    return `<div style="font-size:13px;color:#8b6fd6;margin-top:2px">✓ ${text}</div>`;
+  }
+
   function rushedNote(r) {
     if (!r) return null;
     const mins = Number(r.durationMinutes);
