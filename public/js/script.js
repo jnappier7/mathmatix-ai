@@ -7,7 +7,7 @@ import { sleep, getGraphColor, generateSpeakableText, showToast, escapeHtml as e
 import { sessionTracker, initSessionTracking, getActiveSeconds, sendTimeHeartbeat } from './modules/session.js';
 // Versioned specifier — see the note on the billing.js import below. Bump on
 // every edit or returning students keep the old celebration routing for a week.
-import { showLevelUpCelebration, triggerXpAnimation as _triggerXpAnimation, updateGamificationDisplay as _updateGamificationDisplay, fetchAndDisplayLeaderboard, loadQuestsAndChallenges, showTutorUnlockCelebration, showUnlockProximityTeaser, processGamificationEvents, processBadgeAward, showNextActionSuggestion } from './modules/gamification.js?v=20261115w';
+import { showLevelUpCelebration, triggerXpAnimation as _triggerXpAnimation, updateGamificationDisplay as _updateGamificationDisplay, fetchAndDisplayLeaderboard, loadQuestsAndChallenges, showTutorUnlockCelebration, showUnlockProximityTeaser, processGamificationEvents, processBadgeAward, showNextActionSuggestion } from './modules/gamification.js?v=20261207';
 import { registerTurn as comboRegisterTurn, resetCombo } from './modules/comboMeter.js';
 import { initIdentityChip, updateIdentityChip } from './modules/identityChip.js';
 import './modules/statusCard.js?v=8'; // registers window.openStatusCard (Progress button)
@@ -16,14 +16,14 @@ import './modules/statusCard.js?v=8'; // registers window.openStatusCard (Progre
 // week: /js/** is served max-age=604800, and bumping script.js's own ?v= does
 // not change this import's URL, which is what the browser caches.
 import './modules/shop.js?v=20261106ta'; // registers window.openShop (cosmetics shop)
-import { showCoinReward } from './modules/coinFx.js'; // coin fly-in + count-up + chime
+import { showCoinReward } from './modules/coinFx.js?v=20261207'; // coin fly-in + count-up + chime
 import { resolveAvatarUrl } from './modules/avatarResolver.js';
 import { applyCosmetics } from './modules/cosmeticsApply.js';
 // Versioned specifier: /js/** is served with max-age=604800, and bumping
 // script.js's own ?v= does NOT reach its imports — the import URL is what the
 // browser caches. Without this, a returning student keeps the old billing.js
 // (and the old free-time pill position) for up to a week. Bump on every edit.
-import { checkBillingStatus, updateFreeTimeIndicator, showUpgradePrompt, initiateUpgrade, showManageSubscription } from './modules/billing.js?v=20260906b';
+import { checkBillingStatus, updateFreeTimeIndicator, showUpgradePrompt, initiateUpgrade, showManageSubscription } from './modules/billing.js?v=20261207';
 import { audioState, audioQueue, playAudio, processAudioQueue, pauseAudio, resumeAudio, restartAudio, stopAudio, changePlaybackSpeed, resetAudioState, updateAudioControls } from './modules/audio.js';
 import { createIepSystem } from './modules/iep.js';
 import { applyAgeTier, getTierPlaybackRate, getTierSpeechAutoStop, getTierAutoReadAloud, getVoiceDefaults } from './modules/age-tier.js';
@@ -237,7 +237,7 @@ function applyTurnRewards(data) {
             }
             // Gamification events (quest/challenge completions from server)
             if (data.gamification) {
-                processGamificationEvents(data.gamification);
+                processGamificationEvents(data.gamification, data.coins);
 
                 // Streak freeze notification
                 if (data.gamification.streakFreezeUsed) {
