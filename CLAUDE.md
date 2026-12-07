@@ -889,6 +889,15 @@ npm run seed:all:dry   # preflight + plan, no writes
   panel. It shipped exactly once that way: the sealed card's "N steps" rendered near-black on
   near-black, readable in neither theme and erroring in none. Pinned by the "paint their own ground"
   block in `tests/unit/workspace/inlineWorkDock.test.js`.
+- **`chat.html` at 769–900px is its own layout — and `.cr-hero-col` is `display: contents` there.**
+  Phones (≤768px) are laid out by `mobile-*.css`; from 901px the stage is two columns. In between,
+  the "Tablet band" block in `chat-redesign.css` makes the stage a flex column: the tutor is a 112px
+  banner and the conversation takes the rest. Two traps it exists for: the base `.cr-tutor-hero` rule
+  sits LATER in the file than the `max-width: 900px` banner rules and wins at equal specificity (so
+  band rules carry `body.cr-mode`), and a grid with no row template stretches its auto rows, which
+  left an empty gap above the chat even with the hero capped. Voice mode is excluded
+  (`:not(.cr-voice)`) and not laid out for this band. Not bundled — bump the `?v=` on `chat.html`.
+  Pinned by `tests/unit/chatTabletBand.test.js`; the geometry is checked by eye in headless Chromium.
 - **Editing a bundled `public/js` or `public/css` file changes NOTHING until you run
   `npm run build:bundles`.** `chat.html`, both dashboards and `admin-dashboard.html` do not load their
   own sources — `scripts/buildPageBundles.js` concatenates them into content-hashed bundles under

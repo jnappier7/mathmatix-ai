@@ -345,7 +345,12 @@ html.mm-work-inline #mathmatix-whiteboard-panel { display: none !important; }
 }
 @media (max-width: 900px) {
   /* Stack to a single column; collapse the hero into a compact top banner
-     so the tutor character + Live badge still anchor the experience. */
+     so the tutor character + Live badge still anchor the experience.
+     NOTE: the hero's own box rules here lose to the base `.cr-tutor-hero`
+     rule further down (same specificity, later in the file). Phones are laid
+     out by mobile-*.css; 769–900px by the "Tablet band" block below. Left
+     as-is because phones do inherit the parts of this block that nothing
+     later restates. */
   .cr-stage {
     grid-template-columns: 1fr;
     padding: 8px 8px 0;
@@ -426,6 +431,94 @@ html.mm-work-inline #mathmatix-whiteboard-panel { display: none !important; }
   /* Single-column mobile: dissolve the wrapper so the hero is a direct grid
      child again and the existing compact-banner rules apply untouched. */
   .cr-hero-col { display: contents; }
+}
+
+/* ----- Tablet band (769–900px): the tutor is a compact banner -----
+   iPad portrait and small laptop windows. One column, like a phone, but the
+   phone layout (mobile-*.css) starts at 768px, so this band is laid out here.
+
+   It was broken two ways, and both have to be fixed together:
+   (1) The "compact top banner" rules in the max-width:900px block above never
+       took effect: the base `.cr-tutor-hero` rule comes LATER in this file with
+       the same specificity, so its `min-height: 520px` + `margin-bottom: 60px`
+       won. The hero stood 580px tall and at 900x700 the conversation got 70px,
+       below the fold.
+   (2) The stage is a grid with no row template. Its rows are `auto`, and a
+       grid STRETCHES auto rows to share leftover height equally — so even with
+       the hero capped, its row took half the spare space and left an empty gap
+       above the chat. That is why this band is a flex column instead: the hero
+       takes its own height, the chat takes everything else, however many
+       children the dissolved .cr-hero-col contributes.
+
+   Every selector carries body.cr-mode so it outranks the base rules wherever
+   they sit in the file. Voice mode is left out on purpose: a call puts its
+   captions inside the hero and has its own stage rules (voice-mode.css).
+   Checked by eye in headless Chromium at 900x700, 820x1180 and 769x600. */
+@media (min-width: 769px) and (max-width: 900px) {
+  body.cr-mode:not(.cr-voice) .cr-stage {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 8px;
+  }
+  body.cr-mode:not(.cr-voice) .cr-tutor-hero {
+    flex: 0 0 auto;
+    height: 112px;
+    min-height: 0;
+    max-height: none;
+    margin-bottom: 0;
+    border-radius: 16px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 14px;
+    padding-right: 12px;
+  }
+  /* The tutor art is a 3:2 frame, so a 3:2 slot shows all of it, uncropped. */
+  body.cr-mode:not(.cr-voice) .cr-tutor-portrait {
+    position: static;
+    transform: none;
+    flex: 0 0 auto;
+    width: auto;
+    height: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    object-position: center top;
+    border-radius: 0;
+  }
+  /* Keep the voice glow and the level-up clip behind/over the portrait, not
+     stretched across a 112px-tall strip the width of the screen. */
+  body.cr-mode:not(.cr-voice) .cr-tutor-glow {
+    left: 84px;
+    bottom: -18px;
+    width: 150px;
+  }
+  body.cr-mode:not(.cr-voice) .cr-tutor-celebration-video {
+    inset: 0 auto 0 0;
+    width: 168px;
+  }
+  body.cr-mode:not(.cr-voice) .cr-live-badge {
+    position: static;
+    flex: 0 0 auto;
+  }
+  body.cr-mode:not(.cr-voice) .cr-encourage-card {
+    position: static;
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 12px;
+  }
+  /* The conversation takes the rest. The base rule's 60px bottom margin and
+     viewport cap are for the side-by-side stage; stacked under the banner
+     they would push the composer past the footer. */
+  body.cr-mode:not(.cr-voice) #chat-container {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin-bottom: 0 !important;
+  }
 }
 
 /* My Courses card — pinned light like the tutor panel above it (the inner
