@@ -66,25 +66,102 @@ export async function checkBillingStatus() {
  * the eventual charge is never a surprise. Removed automatically once the trial
  * converts (isTrialing false).
  */
+const TRIAL_BANNER_STYLE_ID = 'mm-trial-banner-styles';
+function ensureTrialBannerStyles() {
+    if (document.getElementById(TRIAL_BANNER_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = TRIAL_BANNER_STYLE_ID;
+    // The banner was `position:fixed; top:0` on every screen, so it sat ON the
+    // header: logo, streak, XP meter and menu were half covered for the whole
+    // trial (live, 2026-12-06). On a wide screen it is now the page's first
+    // row and the header starts under it. A phone's chat is a stack of fixed
+    // boxes with no row to give, so there it is a notice: it slides in over
+    // the top bar, leaves by itself, and comes back once a day.
+    style.textContent = `
+      #trial-banner {
+        position: relative; flex: 0 0 auto; z-index: 1001;
+        background: linear-gradient(135deg,#00d4ff,#7b2ff7); color: #fff;
+        padding: 7px 40px; font-size: 13px; line-height: 1.5; text-align: center;
+      }
+      #trial-banner .mm-trial-manage { text-decoration: underline; cursor: pointer; }
+      #trial-banner .mm-trial-close {
+        position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+        width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent;
+        color: #fff; font-size: 18px; line-height: 1; cursor: pointer;
+      }
+      #trial-banner .mm-trial-close:hover { background: rgba(255,255,255,0.2); }
+      @media (max-width: 768px) {
+        #trial-banner {
+          position: fixed; top: 0; left: 0; right: 0; z-index: 1800;
+          padding-top: calc(7px + env(safe-area-inset-top, 0px));
+          box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+          transition: transform 0.3s ease;
+        }
+        #trial-banner.is-away { transform: translateY(-110%); }
+      }
+      @media (prefers-reduced-motion: reduce) { #trial-banner { transition: none; } }
+    `;
+    document.head.appendChild(style);
+}
+
+const TRIAL_SEEN_KEY = 'mm_trial_banner_day';
+const TRIAL_PHONE_MS = 7000;
+function trialDayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
+function trialBannerSeenToday() {
+    try { return localStorage.getItem(TRIAL_SEEN_KEY) === trialDayKey(); } catch { return false; }
+}
+function markTrialBannerSeen() {
+    try { localStorage.setItem(TRIAL_SEEN_KEY, trialDayKey()); } catch { /* private mode */ }
+}
+const TRIAL_CLOSED_KEY = 'mm_trial_banner_closed';
+function trialBannerClosedToday() {
+    try { return localStorage.getItem(TRIAL_CLOSED_KEY) === trialDayKey(); } catch { return false; }
+}
+function isPhoneWidth() {
+    return !!(window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
+}
+
 export function updateTrialBanner(data) {
     const existing = document.getElementById('trial-banner');
     if (!data || !data.isTrialing) {
         if (existing) existing.remove();
         return;
     }
+    // Closed, or already shown on this phone today: once a day is a reminder,
+    // every page load is a banner ad. The last three days always show.
     const days = data.trialDaysRemaining || 1;
+    const phone = isPhoneWidth();
+    if (!existing && days > 3 && (trialBannerClosedToday() || (phone && trialBannerSeenToday()))) return;
     const dayWord = days === 1 ? 'day' : 'days';
+    ensureTrialBannerStyles();
     let banner = existing;
     if (!banner) {
         banner = document.createElement('div');
         banner.id = 'trial-banner';
-        banner.style.cssText = 'position:fixed;top:0;left:0;right:0;background:linear-gradient(135deg,#00d4ff,#7b2ff7);color:#fff;padding:7px 14px;font-size:13px;text-align:center;z-index:1800;box-shadow:0 2px 8px rgba(0,0,0,0.25);';
-        document.body.appendChild(banner);
+        banner.setAttribute('role', 'status');
+        // First row of the page, not the last child floating over it.
+        document.body.insertBefore(banner, document.body.firstChild);
+        if (phone) {
+            markTrialBannerSeen();
+            setTimeout(() => {
+                banner.classList.add('is-away');
+                setTimeout(() => banner.remove(), 400);
+            }, TRIAL_PHONE_MS);
+        }
     }
     banner.innerHTML = `✨ Mathmatix+ trial: <strong>${days} ${dayWord} left</strong> of full access. `
-        + '<span id="trial-banner-manage" role="button" style="text-decoration:underline;cursor:pointer;">Manage subscription</span>';
+        + '<span class="mm-trial-manage" id="trial-banner-manage" role="button" tabindex="0">Manage subscription</span>'
+        + '<button type="button" class="mm-trial-close" aria-label="Hide this notice">×</button>';
     const manage = banner.querySelector('#trial-banner-manage');
-    if (manage) manage.addEventListener('click', () => showManageSubscription());
+    if (manage) {
+        manage.addEventListener('click', () => showManageSubscription());
+        manage.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showManageSubscription(); } });
+    }
+    const close = banner.querySelector('.mm-trial-close');
+    if (close) close.addEventListener('click', () => {
+        try { localStorage.setItem(TRIAL_CLOSED_KEY, trialDayKey()); } catch { /* private mode */ }
+        banner.remove();
+    });
 }
 
 /**
