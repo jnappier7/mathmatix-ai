@@ -111,12 +111,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="class-list-item" data-class-id="${c._id}"
                      style="padding: 12px; cursor: pointer; border-bottom: 1px solid #f0f0f0; transition: background 0.2s;">
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                        <div style="font-weight: 500; color: #333;">${escapeHtml(c.className || 'Unnamed Class')}${tag(c)}</div>
-                        <div style="display: flex; gap: 4px;">${c.isActive === false ? btn('restore', 'Restore', '#2563eb', c._id) : btn('archive', 'Archive', '#6b7280', c._id)}${btn('delete', 'Delete', '#b91c1c', c._id)}</div>
+                        <div style="display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; color: #333;">${window.MMClassEditor.tile(c, 28)}<span>${escapeHtml(c.className || 'Unnamed Class')}${tag(c)}</span></div>
+                        <div style="display: flex; gap: 4px;">${btn('edit', 'Edit', '#2563eb', c._id)}${c.isActive === false ? btn('restore', 'Restore', '#2563eb', c._id) : btn('archive', 'Archive', '#6b7280', c._id)}${btn('delete', 'Delete', '#b91c1c', c._id)}</div>
                     </div>
                     <div style="font-size: 0.85em; color: #999; margin-top: 4px;">
                         <span style="font-family: monospace; background: #f0f0f0; padding: 2px 6px; border-radius: 3px;">${escapeHtml(c.code)}</span>
                         <span style="margin-left: 10px;"><i class="fas fa-users"></i> ${c.enrolledStudents?.length || 0}</span>
+                        ${c.period ? `<span style="margin-left: 10px;">Period ${escapeHtml(c.period)}</span>` : ''}
                     </div>
                     <div style="font-size: 0.8em; color: #666; margin-top: 4px;">
                         Teacher: ${c.teacherId?.firstName || 'Unknown'} ${c.teacherId?.lastName || ''}
@@ -132,6 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const name = (c && c.className) || 'this class';
                     const n = (c && c.enrolledStudents && c.enrolledStudents.length) || 0;
                     const act = b.dataset.classAct;
+                    if (act === 'edit') { if (c) openClassEditor(c); return; }
                     try {
                         let response;
                         if (act === 'delete') {
@@ -181,6 +183,45 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('[ManageClasses] Load error:', error);
             classListContainer.innerHTML = '<p style="color: #e74c3c; text-align: center; padding: 20px;">Error loading classes</p>';
         }
+    }
+
+    // Edit a class in place (shared form: js/class-editor.js → PATCH /enrollment-codes/:id).
+    // The form replaces the row; Save and Cancel both repaint the list. Admins also get the
+    // teacher picker, so a class can be handed to someone else.
+    let teacherOptions = null;
+    async function loadTeacherOptions() {
+        if (teacherOptions) return teacherOptions;
+        try {
+            const r = await fetch('/api/admin/users/lookup?role=teacher', { credentials: 'include' });
+            const d = r.ok ? await r.json() : {};
+            teacherOptions = (d.users || []).map(u => ({ _id: u._id, name: `${u.lastName || ''}, ${u.firstName || ''}`.replace(/^, |, $/g, '') + (u.email ? ` (${u.email})` : '') }));
+        } catch (_) {
+            teacherOptions = [];
+        }
+        return teacherOptions;
+    }
+
+    async function openClassEditor(c) {
+        const teachers = (await loadTeacherOptions()).slice();
+        // Keep the current owner selectable even if the lookup was capped short of them.
+        const owner = c.teacherId && c.teacherId._id ? c.teacherId : null;
+        if (owner && !teachers.some(t => t._id === owner._id)) {
+            teachers.unshift({ _id: owner._id, name: `${owner.lastName || ''}, ${owner.firstName || ''}` });
+        }
+        const item = classListContainer.querySelector(`.class-list-item[data-class-id="${c._id}"]`);
+        if (!item) return;
+        const form = window.MMClassEditor.open({
+            cls: c,
+            saveUrl: `/api/admin/enrollment-codes/${c._id}`,
+            teachers,
+            onCancel: loadClasses,
+            onSaved: (saved) => {
+                if (currentClassId === c._id && saved.className) selectedClassName.textContent = saved.className;
+                loadClasses();
+            },
+        });
+        item.replaceWith(form);
+        form.querySelector('[data-field="className"]').focus();
     }
 
     // Select a class

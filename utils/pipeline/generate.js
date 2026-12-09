@@ -11,6 +11,7 @@
  */
 
 const { callLLM, callLLMStream, callLLMStructured } = require('../llmGateway');
+const { stripTemplateTokens } = require('./templateTokens');
 const { ACTIONS } = require('./decide');
 const { STATIC_RULES, RULE_1_SOCRATIC, RULE_1_TEACHING } = require('../promptCompact');
 const { buildSlimRules } = require('./promptSlim');
@@ -68,6 +69,43 @@ function stripBoardTagsForStream(text) {
 // Anthropic adapter in utils/openaiClient.js.
 const PRIMARY_CHAT_MODEL = process.env.TUTOR_MODEL || 'gpt-4o-mini';
 
+// ── The hard moment goes to the stronger model ────────────────────────────
+// A student who has missed the same thing twice needs the explanation to CHANGE, and
+// gpt-4o-mini will not change it: by then the conversation holds two of its own messages
+// explaining it one way, and it writes a third. Four different instructions were tried
+// against the live model on 2026-11-22 (ask for a picture; make the picture mandatory; put
+// it first; state the goal and offer four ways there) and the reply was "you had 3/6 + 2/6,
+// what is 3 + 2?" 20 times in 20. So on that one turn (decide.js sets `repeatMiss`) the reply
+// is written by a stronger model — the way a school sends the stuck case to the more
+// experienced teacher. Every other turn is unchanged.
+//
+//   TUTOR_ESCALATION_MODEL   the model for those turns. Unset: gpt-6.1-terra
+//                            (modelRoles.STRONG_TEXT_MODEL_DEFAULT; it was gpt-4o until OpenAI's
+//                            2027-01-14 retirement), but ONLY when the tutor is a budget-tier
+//                            model (gpt-4o-mini, gpt-6-luna, any *-mini / *-nano / *-luna id) —
+//                            if TUTOR_MODEL has been pointed at something stronger, a
+//                            hard-coded id could be a step DOWN. `off` (or `none`) disables it.
+// Cost: gpt-6.1-terra is $1/$5 per MTok against gpt-6-luna's $0.10/$0.50 (gpt-4o-mini's
+// $0.15/$0.60), so roughly 7-10x per reply, on the turns that follow a second wrong answer
+// and nowhere else — and 2.5x cheaper than the gpt-4o it replaces.
+// OpenAI's small tiers: 4o-mini, gpt-5-mini/nano, and the gpt-5.6/gpt-6 "luna" line.
+const { STRONG_TEXT_MODEL_DEFAULT } = require('../modelRoles');
+const BUDGET_TIER_RE = /(-mini|-nano|-luna)(-|$)/i;
+function escalationModel(env = process.env) {
+  const raw = String(env.TUTOR_ESCALATION_MODEL || '').trim();
+  if (/^(off|none|false|0)$/i.test(raw)) return null;
+  if (raw) return raw;
+  return BUDGET_TIER_RE.test(env.TUTOR_MODEL || 'gpt-4o-mini') ? STRONG_TEXT_MODEL_DEFAULT : null;
+}
+
+/** The model that writes THIS turn's reply. Shared with the live eval, so the eval
+ *  measures the model a student in this spot would actually get. */
+function modelForDecision(decision, env = process.env) {
+  const primary = env.TUTOR_MODEL || 'gpt-4o-mini';
+  if (decision && decision.repeatMiss) return escalationModel(env) || primary;
+  return primary;
+}
+
 /** Visual tool calling is opt-in until the frontend/backend are both deployed. */
 const VISUAL_TOOLS_ENABLED = process.env.ENABLE_VISUAL_TOOLS === 'true';
 
@@ -75,6 +113,13 @@ const VISUAL_TOOLS_ENABLED = process.env.ENABLE_VISUAL_TOOLS === 'true';
  * Build the action-specific instruction for the LLM.
  * This replaces the monolithic system prompt with a focused directive.
  */
+// "9, 6" / "9 and 8" / "x = 7 or x = -2": more than one value in one answer.
+function isSeveralValues(value) {
+  if (value == null) return false;
+  const nums = String(value).match(/-?\d+(?:\.\d+)?(?:\s*\/\s*\d+)?/g) || [];
+  return nums.length >= 2 && /,|\band\b|\bor\b|;/i.test(String(value));
+}
+
 function buildActionPrompt(decision) {
   const { action, diagnosis, observation, directives } = decision;
 
@@ -116,8 +161,26 @@ function buildActionPrompt(decision) {
       break;
 
     case ACTIONS.GUIDE_INCORRECT:
-      parts.push(`The student answered "${observation.answer?.value}" but the correct answer is "${diagnosis.correctAnswer}". That is for YOUR diagnosis only.`);
-      parts.push('Do NOT reveal the correct answer, and do not finish the problem in any form — no "so x = …", no substituting it in. Identify the FIRST step that went wrong, say specifically what was right before it, and ask about that one move (see the FIRST WRONG STEP directive).');
+      if (isSeveralValues(observation.answer?.value) && !isSeveralValues(diagnosis.correctAnswer)) {
+        // "9, 6" against "1.4167": several values offered where the problem has
+        // one answer. Told only "the correct answer is 1.4167", the model read
+        // the pair as a step on the way and built its next question on it —
+        // "what do you get when you add the numerators 9 and 6?" — carrying the
+        // wrong 6 forward (live, 2026-11-26).
+        parts.push(`The student replied "${observation.answer?.value}". The answer to the problem is "${diagnosis.correctAnswer}", so this is not it — these look like values from a step along the way. That is for YOUR diagnosis only.`);
+        parts.push('Check EACH value they gave against the problem yourself. A value that is wrong is the first wrong step: ask about that one value and how they got it.');
+      } else {
+        parts.push(`The student answered "${observation.answer?.value}" but the correct answer is "${diagnosis.correctAnswer}". That is for YOUR diagnosis only.`);
+      }
+      // Whatever shape it took: a wrong answer is never the input to the next step.
+      parts.push('NEVER carry their answer forward. Your next question is about how they GOT it — not a step that USES it. Asking them to add, simplify, or continue from a value you have not confirmed teaches the mistake.');
+      if (decision.repeatMiss) {
+        // The last thing the model reads. It used to repeat the first-wrong-step ask here too,
+        // on the turn whose whole point is that asking about that move has already failed.
+        parts.push('Do NOT reveal the correct answer, and do not finish the problem in any form — no "so x = …", no substituting it in. They have missed this more than once on the SAME explanation, so do not give it a third time: come at it the different way the directives describe, and ask ONE question from there.');
+      } else {
+        parts.push('Do NOT reveal the correct answer, and do not finish the problem in any form — no "so x = …", no substituting it in. Identify the FIRST step that went wrong, say specifically what was right before it, and ask about that one move (see the FIRST WRONG STEP directive).');
+      }
       break;
 
     case ACTIONS.RETEACH_MISCONCEPTION:
@@ -581,7 +644,7 @@ function assemblePrompt(decision, promptContext) {
 
   return {
     messages: [{ role: 'system', content: fullSystemPrompt }, ...messages],
-    model: PRIMARY_CHAT_MODEL,
+    model: modelForDecision(decision),
     options,
   };
 }
@@ -643,7 +706,7 @@ async function generate(assembled, options = {}) {
     if (options.stream && options.res) {
       try {
         const safe = stripBoardTagsForStream(text);
-        options.res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safe) })}\n\n`);
+        options.res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safe)) })}\n\n`);
       } catch (e) { /* client disconnected */ }
     }
     return { text, toolCalls: [], resolvedTools: null };
@@ -852,7 +915,7 @@ async function generateStreaming(model, messages, llmOptions, res) {
         const filtered = afterXp ? visualTabFilter.push(afterXp) : '';
         const safe = (filtered && piiRehydrator) ? piiRehydrator.push(filtered) : filtered;
         if (safe) {
-          res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safe) })}\n\n`);
+          res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safe)) })}\n\n`);
         }
       }
 
@@ -875,7 +938,7 @@ async function generateStreaming(model, messages, llmOptions, res) {
         ? (piiRehydrator.push(filteredTail) + piiRehydrator.flush())
         : filteredTail;
       if (tail && !clientDisconnected) {
-        res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(tail) })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(tail)) })}\n\n`);
       }
     }
 
@@ -924,7 +987,7 @@ async function generateStreaming(model, messages, llmOptions, res) {
 
       if (narration && !clientDisconnected) {
         const safeNarration = rehydrateText(stripBoardTagsForStream(narration), llmOptions);
-        res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safeNarration) })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safeNarration)) })}\n\n`);
       }
 
       return {
@@ -952,9 +1015,9 @@ async function generateStreaming(model, messages, llmOptions, res) {
     const safeText = stripBoardTagsForStream(text);
     if (fullResponse.length > 0) {
       // Partial content was already sent — tell client to replace it
-      res.write(`data: ${JSON.stringify({ type: 'replacement', content: replaceDashes(safeText) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'replacement', content: stripTemplateTokens(replaceDashes(safeText)) })}\n\n`);
     } else {
-      res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safeText) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safeText)) })}\n\n`);
     }
     return { text, toolCalls: [], resolvedTools: null };
   }
@@ -1015,7 +1078,7 @@ async function generateStreamingStructured(model, messages, llmOptions, res) {
           const filtered = afterXp ? visualTabFilter.push(afterXp) : '';
           const safe = (filtered && piiRehydrator) ? piiRehydrator.push(filtered) : filtered;
           if (safe) {
-            res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safe) })}\n\n`);
+            res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safe)) })}\n\n`);
           }
         }
       }
@@ -1033,7 +1096,7 @@ async function generateStreamingStructured(model, messages, llmOptions, res) {
         ? (piiRehydrator.push(filteredTail) + piiRehydrator.flush())
         : filteredTail;
       if (tail && !clientDisconnected) {
-        res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(tail) })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(tail)) })}\n\n`);
       }
     }
 
@@ -1082,9 +1145,9 @@ async function generateStreamingStructured(model, messages, llmOptions, res) {
       const safeText = stripBoardTagsForStream(text);
       if (!clientDisconnected) {
         if (extractedChatSoFar.length > 0) {
-          res.write(`data: ${JSON.stringify({ type: 'replacement', content: replaceDashes(safeText) })}\n\n`);
+          res.write(`data: ${JSON.stringify({ type: 'replacement', content: stripTemplateTokens(replaceDashes(safeText)) })}\n\n`);
         } else {
-          res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(safeText) })}\n\n`);
+          res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(safeText)) })}\n\n`);
         }
       }
       return { text, toolCalls: [], resolvedTools: null };
@@ -1092,7 +1155,7 @@ async function generateStreamingStructured(model, messages, llmOptions, res) {
       console.error('[Generate] Structured-stream fallback also failed:', fallbackErr.message);
       const text = "I'm having trouble generating a response right now. Could you please rephrase?";
       if (!clientDisconnected) {
-        res.write(`data: ${JSON.stringify({ type: 'chunk', content: replaceDashes(text) })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'chunk', content: stripTemplateTokens(replaceDashes(text)) })}\n\n`);
       }
       return { text, toolCalls: [], resolvedTools: null };
     }
@@ -1103,6 +1166,8 @@ module.exports = {
   generate,
   assemblePrompt,
   buildActionPrompt,
+  modelForDecision,
+  escalationModel,
   buildVerificationContext,
   buildVerificationDirective,
   buildStreakWarning,

@@ -23,6 +23,8 @@ const { createToolCallAccumulator } = require('./toolCallStream');
 const { voiceToBoardCommands } = require('../public/js/living-workspace/dom/voiceBoardTranslate');
 const { applyTurnToLedger, promoteLeadingResolveToPose, promoteSwitchedProblemToPose, dedupeCumulativeResolves } = require('./pipeline/boardLedger');
 const { assistanceLevelForTurn } = require('./pipeline/assistanceLadder');
+const { cardVoiceLines, givenTexes } = require('./voiceBoardCards');
+const { parseMathArray } = require('./voiceMathJson');
 const { buildBoardStateBlock } = require('./pipeline/boardStateBlock');
 const { loadActiveBoardLedger } = require('./activeConversation');
 const sttStream = require('./sttStream');
@@ -60,6 +62,12 @@ const METER_WARN_SECONDS = 120;
 // (immersive page) AND one board-actions session (chat orb) open at the
 // same time without colliding. Two of the same mode → newer one wins.
 const activeSessions = new Map();
+
+// Is this STT session open or still opening? (Falls back to isOpen for a
+// session object without isUsable.)
+function sttUsable(stt) {
+    return typeof stt.isUsable === 'function' ? stt.isUsable() : stt.isOpen();
+}
 // WebSocket close code for "another session for this user+mode took over".
 const CLOSE_SUPERSEDED = 4409;
 
@@ -147,6 +155,12 @@ PEDAGOGY (CRITICAL):
 - The FIRST entry is always the problem itself, labelled "Given". Keep it
   first, unchanged, on every turn until that problem is finished.
 - Wrong answer: do NOT add the wrong step. Repeat the prior steps unchanged.
+- A NEW problem starts a NEW array: its "Given" is the only thing in it. The
+  finished problem's steps do not come along — the board keeps them itself.
+- The "latex" value is LaTeX with NO delimiters (no $, no \\( \\)), one
+  line of math per entry, and no words in it — words belong in "label".
+  Fractions are \\\\frac{3}{4}, roots \\\\sqrt{16}, times \\\\times, powers x^2.
+  Inside this JSON every LaTeX backslash is written TWICE, as shown.
 - Pure small talk: include the most recent prior board state (or [] if
   no math has happened yet this session).
 
@@ -160,6 +174,12 @@ Exactly right! Now we have 2x equals 4. What's next? <math>[{"label":"Given","la
 
 User: "multiply by 2" (WRONG)
 Hmm, not quite. We have 2 times x. What's the opposite of multiplying by 2? <math>[{"label":"Given","latex":"2x - 4 = 0"},{"label":"Add 4","latex":"2x = 4"}]</math>
+
+User: "it's 2... ok give me another one" (after x = 2 was reached)
+Nice work, that one's done! Here's a new one: three x plus 5 equals 20. What would you do first? <math>[{"label":"Given","latex":"3x + 5 = 20"}]</math>
+
+User: "what's three fourths plus one eighth"
+Good one. To add them we need the same size pieces. How many eighths is three fourths? <math>[{"label":"Given","latex":"\\\\frac{3}{4} + \\\\frac{1}{8}"}]</math>
 
 User: "can you help me with fractions?"
 Of course! What problem are you working on? Read it to me and we'll start there. <math>[]</math>
@@ -270,10 +290,22 @@ class VoiceSession {
         this._bindClient();
     }
 
-    async init() {
-        // Multi-tab collision handling: if this user already has a session
-        // running in the SAME mode, shut it down. Different modes (e.g.
-        // chat orb + immersive page in two tabs) can coexist.
+    /**
+     * Take the floor: this session becomes THE voice session for this
+     * user+mode, and any other one is closed (different modes can coexist).
+     *
+     * Called when the student actually USES this connection — the first mic
+     * frame or typed turn — never on connect. Every chat page opens a socket
+     * when it loads, so superseding on connect meant an idle tab on one
+     * device took voice away from the device the student was talking into,
+     * and two open pages kicked each other off in a loop (prod, 2026-11-26:
+     * a Mac tab and a phone, ~25 sessions in a minute, each opening a
+     * Deepgram stream). An idle connection now costs nothing and displaces
+     * no one.
+     */
+    _activate() {
+        if (this._active || this.closed) return;
+        this._active = true;
         const registryKey = `${this.userId}:${this.mode}`;
         const existing = activeSessions.get(registryKey);
         if (existing && existing !== this && !existing.closed) {
@@ -283,6 +315,9 @@ class VoiceSession {
             try { existing.shutdown('superseded_by_new_session'); } catch (_) {}
         }
         activeSessions.set(registryKey, this);
+    }
+
+    async init() {
 
         // Does the AI-minute pool apply to this student? Resolved once per
         // session (it involves a school-license / linked-parent lookup) and then
@@ -322,7 +357,12 @@ class VoiceSession {
         }
 
         this._send({ type: 'session_ready', sampleRate: 22050, voiceId: this.voiceId });
-        this._openStt();
+        // No speech-to-text yet: it opens with the first mic frame (see
+        // _bindClient). Opening it here held a Deepgram stream for every chat
+        // page load, voice used or not.
+        if (!sttStream.isConfigured()) {
+            this._send({ type: 'fatal', message: 'Speech recognition not configured' });
+        }
     }
 
     // ─── WebSocket binding ───────────────────────────────────────────────
@@ -331,11 +371,13 @@ class VoiceSession {
         this.ws.on('message', (raw, isBinary) => {
             if (this.closed) return;
             if (isBinary) {
-                // Binary frames are PCM s16 16kHz mono mic audio.
-                // Lazy-reopen STT if we closed it for idle.
-                if (!this.stt || !this.stt.isOpen()) {
-                    this._openStt();
-                }
+                // Binary frames are PCM s16 16kHz mono mic audio: the student
+                // is using THIS connection.
+                this._activate();
+                // Open STT on first use, and reopen it after an idle close.
+                // _openStt leaves a session that is still connecting alone;
+                // the frame is held there and sent when it opens.
+                this._openStt();
                 if (this.stt) this.stt.sendFrame(raw);
                 return;
             }
@@ -363,6 +405,7 @@ class VoiceSession {
                 break;
             case 'text_input':
                 if (typeof msg.text === 'string' && msg.text.trim()) {
+                    this._activate();
                     this._startTurn(msg.text.trim(), { source: 'text' });
                 }
                 break;
@@ -392,7 +435,9 @@ class VoiceSession {
             this._send({ type: 'fatal', message: 'Speech recognition not configured' });
             return;
         }
-        if (this.stt && this.stt.isOpen()) return; // already open
+        // Already open, or still opening. Asking only "is it open?" here
+        // replaced a connecting session on every 20 ms mic frame.
+        if (this.stt && sttUsable(this.stt)) return;
         // Flush the prior (idle-closed) STT session's billed seconds before we
         // replace it — createSession() starts a fresh billedSeconds=0 closure,
         // so reading it only at shutdown would lose pre-reopen usage.
@@ -994,9 +1039,15 @@ class VoiceSession {
         // already flushed whatever this turn legitimately delivered.
         if (turn.ac.signal.aborted) return;
 
+        // The board, as cards: which line continues the problem in focus,
+        // which is its answer, which opens a new one (voiceBoardCards.js).
+        // Sent to the client AND folded into the ledger below — one list.
+        const boardCommands = this._cardCommands(mathStepsForBoard, boardActionsForFinal);
+
         this._send({
             type: 'response_final',
             turnId: turn.metric.turnId,
+            boardCommands,
             // Inline renderers read the tags out of the text, so they ride along
             // with it. They are appended AFTER verify (which reasons about prose)
             // and after the spoken text was already synthesized, so nothing here
@@ -1040,21 +1091,7 @@ class VoiceSession {
         // Fold this turn's board output into the shared ledger (Live Workspace):
         // the same translation the client renders is what gets remembered, so a
         // voice session's board survives reloads exactly like a typed one.
-        try {
-            let cmds = voiceToBoardCommands({ mathSteps: mathStepsForBoard, boardActions: boardActionsForFinal });
-            cmds = promoteLeadingResolveToPose(this.boardLedger, cmds);
-            cmds = promoteSwitchedProblemToPose(this.boardLedger, cmds, mathStepsForBoard[0]);
-            // Voice's protocol is cumulative (full board re-sent each turn) —
-            // only genuinely new lines may fold, or steps duplicate every turn.
-            cmds = dedupeCumulativeResolves(this.boardLedger, cmds);
-            if (cmds.length) {
-                this.boardLedger = applyTurnToLedger(this.boardLedger, cmds, new Date(), {
-                    assistance: assistanceLevelForTurn({ boardCommands: cmds }),
-                });
-            }
-        } catch (err) {
-            logger.warn('voice board ledger fold failed (non-fatal)', { error: err.message });
-        }
+        this._foldBoard(boardCommands, { mathSteps: mathStepsForBoard, boardActions: boardActionsForFinal });
 
         this._persistTurn(turn.userMessage, assistantContent).catch(err => {
             logger.warn('persist failed', { error: err.message });
@@ -1520,21 +1557,11 @@ Never speak math notation. Never include system tags. Always valid JSON.`;
         const trimmed = buf.trim();
         if (!trimmed) return this.lastBoardSteps;
         const isUsableStep = (s) => s && (s.latex || s.visual || s.text);
-        try {
-            const parsed = JSON.parse(trimmed);
-            if (Array.isArray(parsed)) {
-                return parsed.filter(isUsableStep);
-            }
-        } catch (_) {
-            // Try common LLM JSON quirks
-            try {
-                const fixed = trimmed.replace(/,\s*([}\]])/g, '$1').replace(/'/g, '"');
-                const parsed = JSON.parse(fixed);
-                if (Array.isArray(parsed)) return parsed.filter(isUsableStep);
-            } catch (_) {
-                logger.warn('math buffer parse failed', { snippet: trimmed.slice(0, 80) });
-            }
-        }
+        // LaTeX inside JSON: a model writes "\frac" with ONE backslash, which
+        // JSON reads as a form feed (or rejects outright) — voiceMathJson.js.
+        const parsed = parseMathArray(trimmed);
+        if (parsed) return parsed.filter(isUsableStep);
+        logger.warn('math buffer parse failed', { snippet: trimmed.slice(0, 80) });
         return this.lastBoardSteps;
     }
 
@@ -1642,9 +1669,15 @@ Never speak math notation. Never include system tags. Always valid JSON.`;
                 this.lastBoardSteps = mathSteps;
             }
             if (!spoken && !mathSteps.length && !boardActions.length) return;
+            // What the client draws must be what the ledger remembers, cut
+            // short or not — otherwise the next turn sorts its lines against
+            // a card the student is not looking at.
+            const boardCommands = this._cardCommands(mathSteps, boardActions);
+            this._foldBoard(boardCommands);
             this._send({
                 type: 'response_final',
                 turnId: turn.metric.turnId,
+                boardCommands,
                 text: spoken,
                 mathSteps,
                 boardActions,
@@ -1653,6 +1686,52 @@ Never speak math notation. Never include system tags. Always valid JSON.`;
             });
         } catch (err) {
             logger.warn('interrupted final flush failed (non-fatal)', { error: err.message });
+        }
+    }
+
+    // ─── The board as cards ──────────────────────────────────────────────
+
+    /**
+     * One turn's board output as Living Workspace commands, sorted onto cards.
+     * math-steps mode only: there the whole board arrives at the end of the
+     * turn. In board-actions mode lines are drawn one by one as partials, so
+     * the client keeps translating those itself (null = "translate it
+     * yourself"). Never throws.
+     */
+    _cardCommands(mathSteps, boardActions) {
+        if (this.mode !== 'math-steps') return null;
+        try {
+            let cmds = voiceToBoardCommands({ mathSteps, boardActions });
+            cmds = promoteLeadingResolveToPose(this.boardLedger, cmds);
+            cmds = promoteSwitchedProblemToPose(this.boardLedger, cmds, (mathSteps || [])[0]);
+            return cardVoiceLines(this.boardLedger, cmds, { given: givenTexes(mathSteps) });
+        } catch (err) {
+            logger.warn('voice board cards failed (non-fatal)', { error: err.message });
+            return null;
+        }
+    }
+
+    /**
+     * Fold a turn's board into the shared ledger (Live Workspace), so a voice
+     * session's board survives reloads exactly like a typed one. With no card
+     * list (board-actions mode, or a failure above) it falls back to the
+     * plain translation of that mode's cumulative lines.
+     */
+    _foldBoard(boardCommands, fallback = null) {
+        try {
+            let cmds = boardCommands;
+            if (!Array.isArray(cmds)) {
+                if (!fallback) return;
+                cmds = voiceToBoardCommands(fallback);
+                cmds = promoteLeadingResolveToPose(this.boardLedger, cmds);
+                cmds = dedupeCumulativeResolves(this.boardLedger, cmds);
+            }
+            if (!cmds.length) return;
+            this.boardLedger = applyTurnToLedger(this.boardLedger, cmds, new Date(), {
+                assistance: assistanceLevelForTurn({ boardCommands: cmds }),
+            });
+        } catch (err) {
+            logger.warn('voice board ledger fold failed (non-fatal)', { error: err.message });
         }
     }
 

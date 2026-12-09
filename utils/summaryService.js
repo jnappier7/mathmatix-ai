@@ -3,6 +3,10 @@
 
 const { callLLM } = require('./llmGateway');
 const { createAnonymizationContext } = require('./piiAnonymizer');
+const { unsupportedClaims, factualSummary } = require('./summaryText');
+const {
+    calculateProblemStats, detectStruggle, detectTopic, transcriptLines, studentTurnsOf, groundingRules,
+} = require('./activitySummarizer');
 
 const SUMMARY_MODEL = "gpt-4o-mini"; // Fast, cost-effective model for summaries
 
@@ -20,6 +24,17 @@ async function generateSummary(messageLog, studentProfile) {
     if (!studentProfile) {
         throw new Error("A student profile is required to generate a summary.");
     }
+
+    // What the log can back (see "GROUNDING" in summaryText.js). This
+    // text is stored as the conversation's summary and read by teachers.
+    const stats = calculateProblemStats(messageLog);
+    const studentTurns = studentTurnsOf(messageLog);
+    const topic = detectTopic(messageLog);
+    const struggled = detectStruggle(messageLog.slice(-10)).isStruggling;
+    const fallback = factualSummary({
+        name: studentProfile.firstName, topic, attempted: stats.attempted, correct: stats.correct, studentTurns,
+    });
+    if (studentTurns === 0 && stats.attempted === 0) return fallback;
 
     const formattedHistory = messageLog
         .map(msg => ({
@@ -62,6 +77,11 @@ async function generateSummary(messageLog, studentProfile) {
         * Refer to IEP goals if relevant to the session.
 
     Format your response clearly with a "Summary:" section and a "Next Steps:" section.
+
+    RULES (these override anything above that asks for more than the transcript holds):
+    ${groundingRules({ correct: stats.correct, wrong: stats.attempted - stats.correct, struggled }).split('\n').join('\n    ')}
+    - Graded answers in this session: ${stats.attempted > 0 ? `${stats.correct} of ${stats.attempted} correct` : 'none'}.
+    - A next step must follow from something the transcript shows. If the session was too short to suggest one, write "Next Steps: none yet."
     `;
 
     try {
@@ -75,7 +95,17 @@ async function generateSummary(messageLog, studentProfile) {
             anonContext
         });
 
-        return completion.choices[0]?.message?.content?.trim() || "No summary was generated.";
+        const summary = completion.choices[0]?.message?.content?.trim();
+        if (!summary) return fallback;
+
+        const unbacked = unsupportedClaims(summary, {
+            transcript: transcriptLines(messageLog), topic, attempted: stats.attempted, correct: stats.correct, struggled,
+        });
+        if (unbacked.length) {
+            console.warn('Summary rejected as unsupported:', unbacked.join(', '));
+            return fallback;
+        }
+        return summary;
     } catch (error) {
         console.error("ERROR in generateSummary:", error);
         throw error; // Re-throw to be handled by the caller

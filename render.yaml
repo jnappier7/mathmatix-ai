@@ -118,29 +118,14 @@ services:
       - key: EMAIL_REPLY_TO
         sync: false
 
-  # ── Conversation archival (scheduled) ─────────────────────────────────────
-  # Runs the standalone archival job daily at 04:30 UTC (low-traffic, offset
-  # from the digest). It summarizes conversations idle >24h, collapses their
-  # message history to that summary, and marks them inactive. Naturally
-  # idempotent: it only matches isActive:true and flips them to false, so a
-  # retry or double-run won't reprocess already-archived conversations.
-  # Needs OPENAI_API_KEY for the final summary (summaryService → llmGateway).
-  # NOTE: the env vars below are sync:false — set them on THIS cron service in
-  # the Render dashboard (Render can copy from the web service, or use an env group).
-  - type: cron
-    name: mathmatix-archive-conversations
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    region: oregon
-    schedule: "30 4 * * *"
-    # See the note on the weekly-digest cron above: --require ./instrument.js is
-    # required for Sentry, and the live schedule/command live in the dashboard.
-    dockerCommand: node --require ./instrument.js scripts/archiveOldConversations.js
-    envVars:
-      - key: MONGO_URI
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
+  # ── Conversation archival: REMOVED 2026-12-06 ─────────────────────────────
+  # A daily cron (mathmatix-archive-conversations, scripts/archiveOldConversations.js)
+  # used to replace the message history of any conversation idle >24h with a
+  # summary. That contradicted the published 12-month retention for tutoring
+  # conversations, the FERPA export and the transcript viewers, so the script is
+  # gone. If a cron service of that name still exists in the Render dashboard,
+  # DELETE IT THERE: this file is reference only and removing the entry here
+  # stops nothing (the service would now fail on a missing script).
 
   # ── Item difficulty calibration (scheduled, MONTHLY) ──────────────────────
   # Re-rates problem difficulty from real student responses with a Rasch fit
@@ -148,7 +133,7 @@ services:
   # responses before its estimate means anything, and at a few hundred ACT
   # forms a month that threshold is crossed by a handful of items at a time.
   # Running it nightly would just re-fit the same matrix and re-stamp the same
-  # numbers. Monthly on the 1st at 09:00 UTC — after the archive (04:30) and
+  # numbers. Monthly on the 1st at 09:00 UTC — after
   # the transcript miner (07:00), before the digest (13:00).
   #
   # SAFE TO RUN UNATTENDED because it declines three ways: items under n=25 are

@@ -15,8 +15,26 @@
   'use strict';
 
   var btn = null;
+  var pillBeforeVoice = false;   // was the phone's tutor card collapsed when the call began?
 
   function isOn() { return document.body.classList.contains('cr-voice'); }
+
+  // The pill can also be latched DURING a call: chat-redesign.js collapses the
+  // card the first time a student message lands in the thread, and in a call
+  // that is the first thing they say. enter() only handled a pill that was
+  // already there, so a call started from a fresh page lost the card one turn
+  // in (the state chip on top of the pill — the owner's screenshot). While the
+  // call is on the class is taken straight back off, and exit() restores it.
+  function holdCardOpen() {
+    if (!isOn() || !document.body.classList.contains('mm-tutor-pill')) return;
+    pillBeforeVoice = true;
+    document.body.classList.remove('mm-tutor-pill');
+  }
+  if (typeof MutationObserver === 'function') {
+    try {
+      new MutationObserver(holdCardOpen).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    } catch (_) { /* observer unsupported — the pill may return mid-call */ }
+  }
 
   // Read the active tutor's display name from the live element that
   // chat-redesign.js's applyTutor() writes into. Falls back to a
@@ -88,6 +106,13 @@
   function enter() {
     if (isOn()) return;
     document.body.classList.add('cr-voice');
+    // On a phone the tutor's card collapses to a 46px pill once the student
+    // starts typing (chat-redesign.js latches body.mm-tutor-pill). Voice mode
+    // lays its state chip and captions INSIDE that card, so in the pill they
+    // landed on top of the tutor's face and name and the captions had nowhere
+    // to go. A call gets the full card back; exit() restores the pill.
+    pillBeforeVoice = document.body.classList.contains('mm-tutor-pill');
+    if (pillBeforeVoice) document.body.classList.remove('mm-tutor-pill');
     paintButton();
     paintComposerEntry();
 
@@ -125,6 +150,8 @@
   function exit() {
     if (!isOn()) return;
     document.body.classList.remove('cr-voice');
+    if (pillBeforeVoice) document.body.classList.add('mm-tutor-pill');
+    pillBeforeVoice = false;
     paintButton();
     paintComposerEntry();
 

@@ -45,6 +45,7 @@
 'use strict';
 
 const { parseCleanProblem, verifyAnswer, isEquationSideFragment, hasVariableEquation } = require('../mathSolver');
+const { isPosable, isBareValue, answersArithmetic } = require('./boardValue');
 const { normalizeMathOperators, normalizeMathUnicode } = require('../mathUnicodeNormalizer');
 
 // ---------------------------------------------------------------------------
@@ -99,7 +100,8 @@ const APPLY_KEYWORD_PATTERNS = [
   /\b(divide|multiply)\s+by\s+\S+/i,
   // structural ops
   /\bcombine\s+like\s+terms\b/i,
-  /\bdistribute\b/i,
+  // keeps what is being distributed when the student says it: "distribute the 3"
+  /\bdistribut(?:e|ing)\b(?:\s+(?:the\s+)?-?\d+(?:\.\d+)?[a-z]?\b)?/i,
   /\bfactor\s+(?:out\s+)?\S+/i,
   /\bsimplify\b/i,
   /\bisolate\s+\S+/i,
@@ -220,7 +222,12 @@ function detectFinalSolution(studentText) {
 // "#3" never match. Correctness is judged upstream by the math engine.
 function detectBareFinalAnswer(studentText) {
   if (!studentText || typeof studentText !== 'string') return null;
-  const t = studentText.trim();
+  // The math keyboard sends LaTeX: "-\\frac{1}{4}" is the bare answer -1/4.
+  const t = studentText.trim()
+    .replace(/^\\\(|\\\)$|^\$|\$$/g, '').trim()
+    .replace(/(\d)\s*\\[dt]?frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, '$1 $2/$3')   // a mixed number
+    .replace(/\\[dt]?frac\s*\{\s*(-?\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, '$1/$2')
+    .replace(/[−–]/g, '-');
   if (t.length === 0 || t.length > 24) return null;
   if (/[?]$/.test(t)) return null;
   const m = t.match(RX_BARE_FINAL_ANSWER);
@@ -233,8 +240,8 @@ function detectBareFinalAnswer(studentText) {
 function bareAnswerToTex(ans) {
   let m = ans.match(/^(-?\d+)\s+(\d+)\/(\d+)$/); // mixed number
   if (m) return `${m[1]}\\frac{${m[2]}}{${m[3]}}`;
-  m = ans.match(/^(-?\d+)\/(\d+)$/);             // simple fraction
-  if (m) return `\\frac{${m[1]}}{${m[2]}}`;
+  m = ans.match(/^(-?)(\d+)\/(\d+)$/);           // simple fraction; the sign goes in front
+  if (m) return `${m[1]}\\frac{${m[2]}}{${m[3]}}`;
   return ans;
 }
 
@@ -429,7 +436,10 @@ function looksLikeProblemStatement(text) {
 // REPLACE a problem already pinned on the board — an intermediate
 // equation like "3x = 21" carries no cue and must never be mistaken for
 // a new problem to re-pose.
-const NEW_PROBLEM_CUE = /\b(solve|factor|simplify|expand|evaluate|graph|compute|calculate|find|what\s+is|new\s+problem|next\s+problem|another\s+(?:one|problem))\b/i;
+// "what is" opens a problem only when math follows it: "what is 3/4 + 1/2",
+// never "what is left after the 5/6" — that question cleared a student's card
+// and pinned the 5/6 it mentioned as a new problem (owner's phone, 2026-11-28).
+const NEW_PROBLEM_CUE = /\b(?:solve|factor|simplify|expand|evaluate|graph|compute|calculate|find|new\s+problem|next\s+problem|another\s+(?:one|problem))\b|\bwhat(?:'s|\s+is)\s+(?=\\\(|\\\[|\$|\\frac|\\sqrt|[-−(]?\s*\d)/i;
 
 // The clause a student's cue verb introduces — "solve 3x - 7 = 11. i did
 // 3x = 11 - 7 = 4 so x = 4/3" → "3x - 7 = 11". A message that hands over a
@@ -470,8 +480,23 @@ function numericFragmentBesideEquation(tex, studentText) {
 // message; in both cases the text judged must read as a problem statement, not
 // worked scratch, and a numeric fragment next to an algebra equation is never
 // promoted. Returns { tex, problem, correctAnswer } or null.
-function detectStudentStatedProblem(studentMessage) {
-  if (!studentMessage || typeof studentMessage !== 'string') return null;
+// The math field wraps each piece a student types in its own delimiters, so
+// "solve x^2 - 5x - 14 = 0" arrives as "solve \\(x^{2}\\) - 5x - 14 = 0": one
+// span, then bare text. Read span by span, the problem was "- 5x - 14 = 0" —
+// posed over the tutor's own correct pose of the quadratic, sealing that one
+// "Not finished yet" and pinning the fragment for the grader (live, 2026-11-25
+// and again 2026-11-26). Inline delimiters carry no meaning in a student's
+// message; the math is the whole line.
+function unwrapMathField(text) {
+  return String(text)
+    .replace(/\\[()]/g, '')
+    .replace(/\^\{(-?\w+)\}/g, '^$1')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+function detectStudentStatedProblem(rawMessage) {
+  if (!rawMessage || typeof rawMessage !== 'string') return null;
+  const studentMessage = unwrapMathField(rawMessage);
   const clause = extractStatedProblemClause(studentMessage);
   const candidates = clause ? [clause, studentMessage] : [studentMessage];
   for (const statement of candidates) {
@@ -479,6 +504,9 @@ function detectStudentStatedProblem(studentMessage) {
     if (!posed) continue;
     if (!looksLikeProblemStatement(statement)) continue;
     if (numericFragmentBesideEquation(posed.tex, studentMessage)) continue;
+    // A lone value is an ANSWER or a mention, not a problem, unless the words
+    // ask for something to be done to it (boardValue.js).
+    if (!isPosable(posed.tex, statement)) continue;
     return posed;
   }
   return null;
@@ -494,9 +522,21 @@ function problemOfferedLastTurn(recentAssistantMessages, studentMessage) {
   const text = typeof last === 'string' ? last : (last && last.content);
   if (!text || typeof text !== 'string') return null;
   const cue = text.match(TUTOR_NEW_PROBLEM_CUE);
-  if (!cue) return null;
-  // Read from the cue on: a greeting's opening small talk is not the problem.
-  return detectPosedProblem(text.slice(cue.index));
+  if (cue) {
+    // Read from the cue on: a greeting's opening small talk is not the problem.
+    const offered = detectPosedProblem(text.slice(cue.index));
+    return offered && isPosable(offered.tex, text) ? offered : null;
+  }
+  // No cue, but the tutor ASKED one: "…what is −3/4 + 1/2? Or pick another
+  // topic." The student's reply answers that question, so that question is
+  // the problem — not the answer they typed, which is what used to be pinned.
+  // Only a question holding something to DO counts (never a lone value).
+  const questions = text.split(/(?<=[.!?])\s+/).filter((q) => /\?\s*$/.test(q));
+  for (let i = questions.length - 1; i >= 0; i--) {
+    const asked = detectPosedProblem(questions[i]);
+    if (asked && !isBareValue(asked.tex)) return asked;
+  }
+  return null;
 }
 
 // A problem detected in the tutor's reply that is just one of the student's
@@ -535,6 +575,11 @@ function pinnedEquationAnswer(pinnedProblem) {
 // was about something else. With no target, judge the stated value itself.
 // When the pin can't be solved here, defer to the engine's verdict as before.
 function answerClosesPin(value, pinnedProblem, diagnosis) {
+  // An arithmetic pin ("5/6 + 1/4") is closed by its own value and by nothing
+  // else — compared exactly, so a right verdict on a side question ("what do
+  // you multiply by?" → 2/2) cannot seal it (owner's phone, 2026-11-28).
+  const arithmetic = answersArithmetic(value, pinnedProblem);
+  if (arithmetic !== null) return arithmetic;
   const pinAnswer = pinnedEquationAnswer(pinnedProblem);
   if (pinAnswer == null) return true;
   const target = diagnosis?.correctAnswer;
@@ -609,7 +654,9 @@ function extractProblemSentence(text) {
 
   // Include up to two preceding setup sentences (the parameters) so
   // the pose card shows the full problem, not just the bare ask.
-  const start = Math.max(0, qIdx - 2);
+  // Praise is not a parameter ("Nice!", "Great job!").
+  let start = Math.max(0, qIdx - 2);
+  while (start < qIdx && /!\s*$/.test(sentences[start])) start++;
   const chunk = sentences.slice(start, qIdx + 1).join(' ').trim();
   if (chunk.length < 12 || chunk.length > 320) return null;
   return chunk;
@@ -618,12 +665,36 @@ function extractProblemSentence(text) {
 // KaTeX \text{...} treats most prose as literal, but a handful of
 // characters need neutralizing to avoid throwing.
 function sentenceToTex(sentence) {
-  const safe = sentence
+  const words = (t) => t
     .replace(/\\/g, ' ')
     .replace(/[${}#%&_^]/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  return `\\text{${safe}}`;
+    .replace(/\s{2,}/g, ' ');
+  // The tutor's sentence carries its math in \( … \) or $ … $. Stripping the
+  // backslashes from all of it printed "\(\theta\)" at the student as
+  // "( theta )" (owner's phone, 2026-11-26). Words go in \text{…}; the math
+  // between them stays math, and the card typesets it.
+  // "$5 and $7" is money, not math: a $…$ run with a bare word in it is words.
+  const isMath = (part) => !/[A-Za-z]{3,}/.test(part.replace(/\\[a-zA-Z]+/g, ' '));
+  const raw = String(sentence).split(/(\\\([\s\S]*?\\\)|\$[^$\n]+\$)/);
+  const parts = [];
+  raw.forEach((part, i) => {
+    const math = i % 2 === 1 && (part[0] !== '$' || isMath(part));
+    if (math === (parts.length % 2 === 1)) parts.push(part);
+    else if (parts.length) parts[parts.length - 1] += part;
+    else parts.push(part);
+  });
+  if (parts.length === 1) return `\\text{${words(sentence).trim()}}`;
+  const out = [];
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      const math = part.replace(/^\\\(|\\\)$/g, '').replace(/^\$|\$$/g, '').replace(/\\text\s*\{([^{}]*)\}/g, '$1').trim();
+      if (math) out.push(math);
+    } else {
+      const w = words(part);
+      if (w.trim()) out.push(`\\text{${w}}`);
+    }
+  });
+  return out.join(' ').trim();
 }
 
 function detectGeometryProblem(tutorText) {
@@ -742,6 +813,7 @@ function synthesizeBoardCommands({
       // single ask (not multi-line worked scratch), with a tutor pose cue.
       const tutorFresh = detectPosedProblem(tutorResponse);
       if (tutorFresh
+          && isPosable(tutorFresh.tex, tutorResponse)
           && TUTOR_NEW_PROBLEM_CUE.test(tutorResponse)
           && looksLikeProblemStatement(tutorResponse)
           && normalizeForCompare(tutorFresh.tex) !== normalizeForCompare(pinnedProblem)) {
@@ -763,7 +835,7 @@ function synthesizeBoardCommands({
     if (!posed) posed = problemOfferedLastTurn(_recentAssistantMessages, studentMessage);
     if (!posed) {
       const fromReply = detectPosedProblem(tutorResponse);
-      if (fromReply && !quotesStudentLine(fromReply.tex, studentMessage)) posed = fromReply;
+      if (fromReply && !quotesStudentLine(fromReply.tex, studentMessage) && isPosable(fromReply.tex, tutorResponse)) posed = fromReply;
     }
     // Geometry word problems don't parse as algebra; quote the
     // tutor's question sentence verbatim so the board reflects the
@@ -838,6 +910,16 @@ function synthesizeBoardCommands({
     // reads cleanly.
     const problemTex = String(pinnedProblem).replace(/[\s.]+$/, '');
     cards.push({ action: 'verify', tex: `${problemTex} = ${bareAnswerToTex(bareFinal)}` });
+  } else if (!finalSol && !bareFinal && pinnedProblem && diagnosis?.isCorrect === true
+             && diagnosis.answersBoardProblem === true && observation?.answer?.value
+             && pinnedEquationAnswer(pinnedProblem) == null) {
+    // (d) an EXPRESSION answer — a derivative, a simplified form — that the
+    //     verifier checked against the board problem itself. (a) and (b) only
+    //     know "x = …" and bare numbers, so a confirmed derivative never
+    //     closed its card and was sealed "Not finished yet" when the student
+    //     moved on (live, 2026-11-26). Gated on answersBoardProblem: a correct
+    //     verdict on a sub-question must not seal the problem.
+    cards.push({ action: 'verify', tex: String(observation.answer.value) });
   } else {
     const subCheck = detectSubstitutionCheck(studentMessage);
     if (subCheck && tutorAffirms(tutorResponse)) {
@@ -885,8 +967,18 @@ function mergeWithLlmCommands(llmCommands, synthesized) {
   const llm = Array.isArray(llmCommands) ? llmCommands : [];
   const synth = Array.isArray(synthesized) ? synthesized : [];
 
+  // ONE MOVE, ONE LABEL. The synthesizer words a move by the keyword it
+  // matched ("distribute"); the model words the same move its own way
+  // ("distribute the 3"). Matching on the exact text let both through, and the
+  // card showed the step's label twice (owner on a preview account,
+  // 2026-11-25: "Distribute came up and distribute 3"). A student's message
+  // names one move, so when the model has already labelled it, the
+  // synthesizer's label is that same one.
+  const llmNamedTheMove = llm.some(l => l && l.action === 'apply');
+
   const added = [];
   for (const s of synth) {
+    if (s && s.action === 'apply' && llmNamedTheMove) continue;
     if (!llm.some(l => commandsOverlap(l, s))) {
       added.push(s);
     }
@@ -1018,7 +1110,11 @@ function extractPosableSentence(text) {
   const qIdx = sentences.findIndex(s => /\?\s*$/.test(s) && !OFFER_QUESTION.test(s));
   let chunk;
   if (qIdx !== -1) {
-    chunk = sentences.slice(Math.max(0, qIdx - 2), qIdx + 1).join(' ').trim();
+    // The setup sentences are the problem's givens. Praise is not ("Nice!",
+    // "Great job!") — it was being quoted on the card as part of the problem.
+    const setup = sentences.slice(Math.max(0, qIdx - 2), qIdx);
+    while (setup.length && /!\s*$/.test(setup[0])) setup.shift();
+    chunk = setup.concat(sentences[qIdx]).join(' ').trim();
   } else {
     const numIdx = sentences.findIndex(s => /\d/.test(s));
     if (numIdx === -1) return null;

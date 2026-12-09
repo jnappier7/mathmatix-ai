@@ -1118,12 +1118,38 @@ function generateBatch(skillId, count = 10) {
   return problems;
 }
 
+/**
+ * A generated problem in the shape models/problem.js stores.
+ *
+ * The generator speaks its own dialect — `content`, a bare `answer`, an IRT
+ * difficulty — and the Problem schema requires `prompt`, `answer.value` and a
+ * 1-5 `difficulty`. Handing the raw candidate to `new Problem()` fails
+ * validation on all three, which is how the placement test served a question
+ * reading "undefined" that could not be answered (site audit, 2026-12-06).
+ */
+function toProblemDoc(generated) {
+  const g = generated || {};
+  const theta = Number(g.irtParameters && g.irtParameters.difficulty);
+  const t = Number.isFinite(theta) ? theta : 0;
+  const answer = (g.answer && typeof g.answer === 'object' && !Array.isArray(g.answer) && 'value' in g.answer)
+    ? g.answer
+    : { type: 'auto', value: g.answer, equivalents: [] };
+  const { content, ...rest } = g;
+  return {
+    ...rest,
+    prompt: g.prompt || content,
+    answer,
+    difficulty: Math.max(1, Math.min(5, Math.round(((t + 3) / 6) * 4 + 1))),
+  };
+}
+
 // ===========================================================================
 // EXPORTS
 // ===========================================================================
 
 module.exports = {
   generateProblem,
+  toProblemDoc,
   generateBatch,
   TEMPLATES,
   adjustDifficultyForFluency,

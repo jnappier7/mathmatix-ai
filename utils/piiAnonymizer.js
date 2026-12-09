@@ -407,7 +407,14 @@ function rehydrateResponse(responseText, firstNameOrNames) {
     for (const key of ['student', 'parent', 'teacher', 'school']) {
         const value = names[key];
         if (!value) continue;
-        result = result.replace(new RegExp(`\\[${key}\\]`, 'gi'), value);
+        // …including one the model wrote back damaged. "Hey, [Student. Late
+        // Saturday…" reached a student's screen (owner's phone, 2026-11-28):
+        // the model dropped the closing bracket, the exact-token match missed
+        // it, and the greeting showed the placeholder instead of their name.
+        // An opening "[Student" that runs straight into punctuation, a space
+        // or the end is that same placeholder. A roster label ("[Student 3]")
+        // is not ours to touch.
+        result = result.replace(new RegExp(`\\[${key}(?:\\]|(?!\\s\\d+\\])(?=[^\\w\\]]|$))`, 'gi'), value);
     }
     return result;
 }

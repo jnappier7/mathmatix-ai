@@ -7,7 +7,7 @@ import { sleep, getGraphColor, generateSpeakableText, showToast, escapeHtml as e
 import { sessionTracker, initSessionTracking, getActiveSeconds, sendTimeHeartbeat } from './modules/session.js';
 // Versioned specifier — see the note on the billing.js import below. Bump on
 // every edit or returning students keep the old celebration routing for a week.
-import { showLevelUpCelebration, triggerXpAnimation as _triggerXpAnimation, updateGamificationDisplay as _updateGamificationDisplay, fetchAndDisplayLeaderboard, loadQuestsAndChallenges, showTutorUnlockCelebration, showUnlockProximityTeaser, processGamificationEvents, processBadgeAward, showNextActionSuggestion } from './modules/gamification.js?v=20261115w';
+import { showLevelUpCelebration, triggerXpAnimation as _triggerXpAnimation, updateGamificationDisplay as _updateGamificationDisplay, fetchAndDisplayLeaderboard, loadQuestsAndChallenges, showTutorUnlockCelebration, showUnlockProximityTeaser, processGamificationEvents, processBadgeAward, showNextActionSuggestion } from './modules/gamification.js?v=20261207';
 import { registerTurn as comboRegisterTurn, resetCombo } from './modules/comboMeter.js';
 import { initIdentityChip, updateIdentityChip } from './modules/identityChip.js';
 import './modules/statusCard.js?v=8'; // registers window.openStatusCard (Progress button)
@@ -16,14 +16,14 @@ import './modules/statusCard.js?v=8'; // registers window.openStatusCard (Progre
 // week: /js/** is served max-age=604800, and bumping script.js's own ?v= does
 // not change this import's URL, which is what the browser caches.
 import './modules/shop.js?v=20261106ta'; // registers window.openShop (cosmetics shop)
-import { showCoinReward } from './modules/coinFx.js'; // coin fly-in + count-up + chime
+import { showCoinReward } from './modules/coinFx.js?v=20261207'; // coin fly-in + count-up + chime
 import { resolveAvatarUrl } from './modules/avatarResolver.js';
 import { applyCosmetics } from './modules/cosmeticsApply.js';
 // Versioned specifier: /js/** is served with max-age=604800, and bumping
 // script.js's own ?v= does NOT reach its imports — the import URL is what the
 // browser caches. Without this, a returning student keeps the old billing.js
 // (and the old free-time pill position) for up to a week. Bump on every edit.
-import { checkBillingStatus, updateFreeTimeIndicator, showUpgradePrompt, initiateUpgrade, showManageSubscription } from './modules/billing.js?v=20260906b';
+import { checkBillingStatus, updateFreeTimeIndicator, showUpgradePrompt, initiateUpgrade, showManageSubscription } from './modules/billing.js?v=20261207';
 import { audioState, audioQueue, playAudio, processAudioQueue, pauseAudio, resumeAudio, restartAudio, stopAudio, changePlaybackSpeed, resetAudioState, updateAudioControls } from './modules/audio.js';
 import { createIepSystem } from './modules/iep.js';
 import { applyAgeTier, getTierPlaybackRate, getTierSpeechAutoStop, getTierAutoReadAloud, getVoiceDefaults } from './modules/age-tier.js';
@@ -237,7 +237,7 @@ function applyTurnRewards(data) {
             }
             // Gamification events (quest/challenge completions from server)
             if (data.gamification) {
-                processGamificationEvents(data.gamification);
+                processGamificationEvents(data.gamification, data.coins);
 
                 // Streak freeze notification
                 if (data.gamification.streakFreezeUsed) {
@@ -306,6 +306,20 @@ document.addEventListener('audioPlaybackEnded', () => {
 // Helpers, gamification, billing functions imported from modules above
 
 // --- Main Application Logic ---
+// The student's initial in a circle: the avatar when there is no picture, or
+// when the picture fails to load. The initial is escaped — a first name is user text.
+function userInitialBadge(user) {
+    const ch = String((user && user.firstName) || '?').charAt(0) || '?';
+    const safe = ch.replace(/[&<>"']/g, '?');
+    return `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${safe}</div>`;
+}
+
+// The browser's IANA timezone, sent with the greeting so "good morning" is the
+// student's morning. Undefined when the browser will not say.
+function browserTimezone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     // --- Element Caching ---
     const chatBox = document.getElementById("chat-messages-container");
@@ -1156,7 +1170,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await csrfFetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ isGreeting: true })
+                body: JSON.stringify({ isGreeting: true, timezone: browserTimezone() })
             });
 
             const data = await res.json();
@@ -1471,7 +1485,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ isGreeting: true, returningFrom: from || 'course', courseName: courseName || undefined }),
+                body: JSON.stringify({ isGreeting: true, returningFrom: from || 'course', courseName: courseName || undefined, timezone: browserTimezone() }),
             });
             const data = await res.json();
             showThinkingIndicator(false);
@@ -2369,6 +2383,9 @@ document.addEventListener("DOMContentLoaded", () => {
         return wrap.children.length ? wrap : null;
     }
 
+    // Set only while history is being replayed (updateChatForSession).
+    let historyAuthorTutorId = null;
+
     function appendMessage(text, sender, graphData = null, isMasteryQuiz = false, attachments = null, sentAt = null) {
         if (!text && !graphData && !(attachments && attachments.length)) return;
 
@@ -2382,8 +2399,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (sender === 'ai' && currentUser && currentUser.selectedTutorId) {
             const avatar = document.createElement("div");
             avatar.className = "message-avatar";
-            const tutor = TUTOR_CONFIG[currentUser.selectedTutorId] || TUTOR_CONFIG.default;
-            const portraitSrc = (window.getTutorPortraitSrc && window.getTutorPortraitSrc(currentUser.selectedTutorId)) || `/images/tutor_avatars/${tutor.image}`;
+            // A replayed message keeps the face of the tutor who wrote it: a
+            // conversation carried over from the homepage preview was written
+            // by another tutor, and it showed the new tutor's portrait beside
+            // "I'm Mr. Nappier".
+            const authorId = (historyAuthorTutorId && TUTOR_CONFIG[historyAuthorTutorId]) ? historyAuthorTutorId : currentUser.selectedTutorId;
+            const tutor = TUTOR_CONFIG[authorId] || TUTOR_CONFIG.default;
+            const portraitSrc = (window.getTutorPortraitSrc && window.getTutorPortraitSrc(authorId)) || `/images/tutor_avatars/${tutor.image}`;
             avatar.innerHTML = `<img src="${portraitSrc}" alt="${tutor.name}" />`;
             messageContainer.appendChild(avatar);
         }
@@ -2399,10 +2421,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 const avatarImg = document.createElement('img');
                 avatarImg.src = myAvatarUrl;
                 avatarImg.alt = 'My Avatar';
+                // The picture comes from an avatar service a school filter may
+                // block; a broken-image icon beside every message is worse
+                // than the initial.
+                avatarImg.onerror = () => { avatar.innerHTML = userInitialBadge(currentUser); };
                 avatar.innerHTML = '';
                 avatar.appendChild(avatarImg);
             } else {
-                avatar.innerHTML = `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${currentUser.firstName?.charAt(0) || '?'}</div>`;
+                avatar.innerHTML = userInitialBadge(currentUser);
             }
             messageContainer.appendChild(avatar);
         }
@@ -3528,28 +3554,38 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!container) return;
         if (container.querySelector('.consent-required-banner')) return;
 
+        // Its own colours: the shared system-error style put pink text on a
+        // pink card here, and this is the one message the student must read.
         const banner = document.createElement('div');
-        banner.className = 'message-container system-error consent-required-banner';
+        banner.className = 'message-container consent-required-banner';
         const msg = (errorData && errorData.message) ||
             'A parent or guardian needs to approve Mathmatix AI before tutoring can continue.';
-        banner.innerHTML = `<div class="message system-error" style="text-align:center;">
-            <i class="fas fa-user-shield" style="margin-right:6px;"></i>
-            <span></span><br>
-            <a href="/onboarding.html" class="btn btn-primary" style="display:inline-block; margin-top:10px;">Finish setting up</a>
+        banner.innerHTML = `<div class="message" role="alert" style="text-align:center; background:#fff8e1; color:#3d2f00; border:1px solid #e0b100; border-radius:12px; padding:16px;">
+            <i class="fas fa-user-shield" style="margin-right:6px;" aria-hidden="true"></i>
+            <strong></strong>
+            <div style="margin-top:6px; font-size:.92rem;">The next screen shows what is still needed and how a parent can approve.</div>
+            <a href="/onboarding.html" class="btn btn-primary" style="display:inline-block; margin-top:12px;">See what's needed</a>
         </div>`;
-        banner.querySelector('span').textContent = msg;
+        banner.querySelector('strong').textContent = msg;
         container.appendChild(banner);
         container.scrollTop = container.scrollHeight;
 
+        // Nothing on this account works until a parent approves, so a trial
+        // countdown across the top is noise (and it covered the header).
+        const trialBanner = document.getElementById('trial-banner');
+        if (trialBanner) trialBanner.remove();
+
         const sendBtn = document.getElementById('send-button');
-        const chatInput = document.getElementById('chat-input');
+        const chatInput = document.getElementById('user-input');
         if (sendBtn) {
             sendBtn.disabled = true;
             sendBtn.title = 'Approval needed to continue';
         }
         if (chatInput) {
-            chatInput.disabled = true;
-            chatInput.placeholder = 'Approval needed to continue';
+            // A contenteditable div has no `disabled`.
+            chatInput.setAttribute('contenteditable', 'false');
+            chatInput.setAttribute('aria-disabled', 'true');
+            chatInput.setAttribute('data-placeholder', 'Approval needed to continue');
         }
     }
 
@@ -3659,10 +3695,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 const avatarImg = document.createElement('img');
                 avatarImg.src = myAvatarUrl;
                 avatarImg.alt = 'My Avatar';
+                // The picture comes from an avatar service a school filter may
+                // block; a broken-image icon beside every message is worse
+                // than the initial.
+                avatarImg.onerror = () => { avatar.innerHTML = userInitialBadge(currentUser); };
                 avatar.innerHTML = '';
                 avatar.appendChild(avatarImg);
             } else {
-                avatar.innerHTML = `<div style="width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px;">${currentUser.firstName?.charAt(0) || '?'}</div>`;
+                avatar.innerHTML = userInitialBadge(currentUser);
             }
             messageContainer.appendChild(avatar);
         }
@@ -4506,51 +4546,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             }
 
-            // Streak momentum — "You're on fire!" send button
-            // 2 correct = "heating up" (glow), 3+ = "on fire!" (flames that grow)
+            // Answers right in a row. The COUNT is shown by the combo chip
+            // (modules/comboMeter.js) and nowhere else: this used to also turn
+            // the send button orange with its own red count badge, and on a
+            // phone the two sat on top of each other over the button the
+            // student needs to tap (owner's screenshot, 2026-11-28). The run is
+            // still counted here for the "nice run" toast when it ends.
             if (data.problemResult) {
-                const sendBtn = document.getElementById('send-button');
                 if (data.problemResult === 'correct') {
                     window._streakCount = (window._streakCount || 0) + 1;
-                    if (sendBtn) {
-                        if (window._streakCount === 2) {
-                            // Heating up — warm glow, no flames yet
-                            sendBtn.classList.add('heating-up');
-                            sendBtn.classList.remove('on-fire');
-                            sendBtn.dataset.streak = window._streakCount;
-                            let badge = sendBtn.querySelector('.streak-badge');
-                            if (!badge) {
-                                badge = document.createElement('span');
-                                badge.className = 'streak-badge';
-                                sendBtn.appendChild(badge);
-                            }
-                            badge.textContent = window._streakCount;
-                        } else if (window._streakCount >= 3) {
-                            // ON FIRE! Flames that grow with streak
-                            sendBtn.classList.remove('heating-up');
-                            sendBtn.classList.add('on-fire');
-                            sendBtn.dataset.streak = window._streakCount;
-                            // Scale flames with streak (3=1x, 5=1.4x, 7=1.8x, capped at 2x)
-                            const fireScale = Math.min(2, 1 + (window._streakCount - 3) * 0.2);
-                            sendBtn.style.setProperty('--fire-scale', fireScale);
-                            let badge = sendBtn.querySelector('.streak-badge');
-                            if (!badge) {
-                                badge = document.createElement('span');
-                                badge.className = 'streak-badge';
-                                sendBtn.appendChild(badge);
-                            }
-                            badge.textContent = window._streakCount;
-                        }
-                    }
                 } else if (data.problemResult === 'incorrect') {
-                    if (window._streakCount >= 2 && sendBtn) {
-                        sendBtn.classList.remove('on-fire', 'heating-up');
-                        sendBtn.style.removeProperty('--fire-scale');
-                        const badge = sendBtn.querySelector('.streak-badge');
-                        if (badge) badge.remove();
-                        if (typeof showToast === 'function') {
-                            showToast(`${window._streakCount} in a row \u2014 nice run!`, 3000);
-                        }
+                    if (window._streakCount >= 2 && typeof showToast === 'function') {
+                        showToast(`${window._streakCount} in a row \u2014 nice run!`, 3000);
                     }
                     window._streakCount = 0;
                 }
@@ -6550,7 +6557,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
                 const before = chatBox.lastElementChild;
-                appendMessage(content, sender, null, false, histAttachments, msg.timestamp || null);
+                historyAuthorTutorId = sender === 'ai' ? (msg.tutorId || null) : null;
+                try {
+                    appendMessage(content, sender, null, false, histAttachments, msg.timestamp || null);
+                } finally {
+                    historyAuthorTutorId = null;
+                }
                 if (hasVisuals && window.inlineChatVisuals && chatBox.lastElementChild !== before) {
                     const el = chatBox.lastElementChild;
                     setTimeout(() => {

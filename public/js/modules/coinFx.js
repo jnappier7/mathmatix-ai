@@ -77,6 +77,12 @@ function playChaChing() {
 
 /** Count the counter up from its current value to `to` over ~700ms. */
 function animateCount(el, to) {
+    // One count-up per counter. Two rewards can land on one turn (a solve and
+    // the quest it finished); the older count-up used to keep writing after
+    // the newer one had set the balance, and the counter came to rest on the
+    // older, wrong number (153 shown for a balance of 128, live 2026-12-06).
+    const run = (el.__mmCountRun || 0) + 1;
+    el.__mmCountRun = run;
     const from = parseInt(el.textContent, 10) || 0;
     if (to <= from || prefersReducedMotion()) {
         el.textContent = String(to);
@@ -85,6 +91,7 @@ function animateCount(el, to) {
     const start = performance.now();
     const dur = 700;
     function step(t) {
+        if (el.__mmCountRun !== run) return; // a newer count-up owns the counter
         const p = Math.min(1, (t - start) / dur);
         const eased = 1 - Math.pow(1 - p, 3); // easeOutCubic
         el.textContent = String(Math.round(from + (to - from) * eased));

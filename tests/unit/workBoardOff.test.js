@@ -130,20 +130,55 @@ describe('the client honours the same switch', () => {
     expect(html.indexOf('/api/features.js')).toBeLessThan(html.indexOf('workBoard: false'));
   });
 
-  test('the dock and derivation view mount only with the board on', () => {
+  // Owner 2026-11-27: "Board should always show during live voice mode." The
+  // view is mounted with the board off too and kept in step with the
+  // conversation; what the switch decides is whether any of it SHOWS outside
+  // a call. tests/unit/workspace/voiceBoardAlways.test.js pins the voice half.
+  test('the switch is still read from the server flag', () => {
     expect(cw).toMatch(/window\.MM_FEATURES\.workBoard === true/);
-    expect(cw).toMatch(/if \(BOARD\) \{[\s\S]*?mount = buildDock\(\);[\s\S]*?new window\.LWS\.DerivationView/);
   });
 
-  test('board calls are no-ops with the board off', () => {
-    for (const fn of ['applyBoardCommands', 'applyVoiceBoard', 'hydrate']) {
-      expect(cw).toMatch(new RegExp(`api\\.${fn} = function \\([^)]*\\) \\{\\s*if \\(!BOARD\\) return;`));
-    }
+  test('with the board off and no call, nothing of the board is on screen', () => {
+    // One question decides it…
+    expect(cw).toMatch(/function isLive\(board, voice\) \{ return !!\(board \|\| voice\); \}/);
+    const sync = cw.slice(cw.indexOf('function watchBoardUp('), cw.indexOf('function keyboardIsUp('));
+    // …the dock is hidden, and the layout classes never fire for hidden work…
+    expect(sync).toMatch(/slot\.classList\.toggle\('is-off', !live\)/);
+    expect(sync).toMatch(/var up = live && boardIsUp\(root\)/);
+    expect(read('public/css/living-workspace.css')).toMatch(/\.cr-work-dock\.is-off \{ display: none !important; \}/);
+    // …and a finished problem does not surface as a card in the transcript.
+    const seal = cw.slice(cw.indexOf('function onSeal('), cw.indexOf('function makeRenderers('));
+    expect(seal).toMatch(/if \(!boardLive\(\)\) return;\s*sealToTranscript\(entry\)/);
+    expect(cw).toMatch(/if \(boardLive\(\)\) held\.forEach\(sealToTranscript\)/);
   });
 
   test('the Notebook and Source Dock still mount (isOn stays true, so no legacy-board fallback)', () => {
     expect(cw).toMatch(/if \(widgetHost && window\.LWS\.SourceDock\)/);
     expect(cw).toMatch(/if \(widgetHost && window\.LWS\.NotebookPanel\)/);
     expect(cw).toMatch(/isOn: function \(\) \{ return ON; \}/);
+  });
+});
+
+describe('the landing-page preview follows the same switch', () => {
+  // Owner, 2026-11-22: "We removed the board in the actual app because it was
+  // not consistently updating" — and the preview was still showing it, because
+  // the pipeline runs the board silently and routes/trialChat.js forwarded
+  // whatever it produced. The page's dock opens only when board ops arrive, so
+  // gating the payload is the whole switch.
+  const src = require('fs').readFileSync(
+    require('path').join(__dirname, '..', '..', 'routes', 'trialChat.js'), 'utf8');
+
+  test('the trial route reads isWorkBoardEnabled, not a flag of its own', () => {
+    expect(src).toMatch(/isWorkBoardEnabled\s*\}\s*=\s*require\('\.\.\/utils\/featureFlags'\)/);
+  });
+
+  test('board commands are forwarded only with the board on', () => {
+    expect(src).toMatch(/const board = !isWorkBoardEnabled\(\) \? \[\] :/);
+  });
+
+  test('the pin the verifier grades against is kept either way', () => {
+    const pin = src.indexOf('req.session.trialBoardPin = conversation.boardProblem');
+    expect(pin).toBeGreaterThan(-1);
+    expect(pin).toBeLessThan(src.indexOf('const board = !isWorkBoardEnabled()'));
   });
 });

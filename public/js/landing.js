@@ -198,6 +198,7 @@
   // cap: the server would happily serve turn 5 and the browser would never ask.
   var MAX_CLIENT_TURNS = 9; // 1 greeting + 8 student volleys
   var isSending = false;
+  var stageEl = document.querySelector('.lp-trial-stage');
   var trialTtsAudio = null; // Currently playing TTS audio
 
   /* The tutor-celebration overlay lived here — a levelUp video that played
@@ -214,12 +215,44 @@
      preventScroll keeps the caret without moving the viewport; narrow screens
      skip the focus entirely so an unrequested keyboard never covers the
      greeting on load. */
+  function isNarrow() {
+    return !!(window.matchMedia && window.matchMedia('(max-width: 780px)').matches);
+  }
+
   function focusComposer() {
     if (!trialInput) return;
     if (window.matchMedia && window.matchMedia('(max-width: 780px)').matches) return;
     // The options object is safely ignored by engines that predate it — an
     // unsupported member is simply not read, so this needs no guard.
     trialInput.focus({ preventScroll: true });
+  }
+
+  /* Tapping Send (or a symbol key) must not take focus FROM the composer. On a
+     phone, losing focus drops the keyboard; the reply handler then focused the
+     input again, which raised it — so every turn was keyboard down, page
+     jumps, keyboard up, page jumps. Cancelling the press's default keeps focus
+     where it was; the click still fires. */
+  function keepComposerFocus(el) {
+    if (!el) return;
+    el.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  }
+
+  /* The frame is bounded on a phone now, so the page no longer grows — but on a
+     very small screen its last few pixels can start below the fold. When a
+     visitor taps a suggestion (no keyboard up), bring the whole frame into
+     view once so the reply and the composer are both on screen. Never while
+     the composer has focus: the browser is already positioning the page around
+     the keyboard, and a second scroll fights it. */
+  function keepStageInView() {
+    if (!isNarrow() || !stageEl || !stageEl.scrollIntoView) return;
+    if (document.activeElement === trialInput) return;
+    var r = stageEl.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    if (r.bottom <= vh && r.top >= 0) return;
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      stageEl.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    } catch (e) { stageEl.scrollIntoView(false); }
   }
 
   /* ── Phase 3: Trial Chat ─────────────────────────── */
@@ -247,11 +280,21 @@
     trialSuggestions.style.display = 'none'; // Hide suggestions until greeting loads
     trialInputArea.style.display = '';
     trialGate.style.display = 'none';
+    if (stageEl) stageEl.classList.remove('lp-trial-gated');
+    // A phone's composer is one row, so the input is ~130px wide; the full
+    // placeholder ("Ask a math question...") does not fit in it.
+    if (window.matchMedia && window.matchMedia('(max-width: 600px)').matches) {
+      trialInput.placeholder = 'Type a problem…';
+    }
     trialSend.disabled = true; // Disable until greeting loads
     trialInput.disabled = true;
 
     // Show chat panel
     trialChat.style.display = 'block';
+
+    // Fetch the picture renderer now, while the greeting loads, so the first
+    // picture the tutor draws does not wait on a download.
+    loadTrialVisuals();
 
     // No scroll: the stage is already the top of the page. This used to jump
     // the viewport because the chat replaced a hero the visitor had scrolled past.
@@ -316,6 +359,7 @@
 
   /* ── Send Message ────────────────────────────────── */
   trialSend.addEventListener('click', sendTrialMessage);
+  keepComposerFocus(trialSend);
   trialInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -350,6 +394,7 @@
     // Show typing indicator
     trialTyping.style.display = 'flex';
     scrollTrialToBottom();
+    keepStageInView();
 
     // Call API
     csrfFetch('/api/trial-chat', {
@@ -377,7 +422,8 @@
 
       // Update history and client-side turn counter
       chatHistory.push({ role: 'user', content: text });
-      clientTurnCount++;
+      // A message the server treated as a safety disclosure spends no turn.
+      if (!data.safety) clientTurnCount++;
 
       // Write the tutor's earned steps onto the living board. These are already
       // server-gated (only steps the student stated) — we just render them.
@@ -402,7 +448,11 @@
       } else {
         isSending = false;
         trialSend.disabled = false;
-        trialInput.focus();
+        // Not a bare focus(): that scrolls the document to the input, and on a
+        // phone it raises a keyboard nobody asked for (a suggestion chip was
+        // tapped, nothing was typed). Someone who typed still has focus —
+        // Send no longer takes it.
+        if (document.activeElement !== trialInput) focusComposer();
       }
     })
     .catch(function () {
@@ -713,7 +763,7 @@
       bubble.style.whiteSpace = 'pre-wrap';
       bubble.textContent = text;
     } else {
-      bubble.innerHTML = renderTrialMath(text);
+      renderTutorReply(bubble, text, row);
       // Add TTS button for tutor messages
       var ttsBtn = document.createElement('button');
       ttsBtn.className = 'lp-trial-tts-btn';
@@ -731,7 +781,155 @@
 
     requestAnimationFrame(function () {
       row.classList.add('lp-chat-visible');
-      scrollTrialToBottom();
+      if (isUser) scrollTrialToBottom(); else scrollTrialToReply(row);
+    });
+  }
+
+  /* ── Pictures the tutor draws ──────────────────────────────────────
+     The tutor's reply can carry picture tags — [FRACTION:compare=2/3,3/4],
+     [NUMBER_LINE:…], [FUNCTION_GRAPH:…] — and the server sends through the ones
+     this page draws (routes/trialChat.js TRIAL_DRAWABLE). They are drawn by the
+     signed-in chat's own renderer, fetched on demand, so a picture here is the
+     picture a student gets after signing up.
+
+     Before this the server stripped every tag: the picture vanished and the
+     sentence about it stayed ("notice the bars are split into different numbers
+     of pieces", over nothing).
+
+     Nothing here may ever show a raw tag. If the renderer cannot be fetched, or
+     a tag does not draw, its slot is removed and the words stand alone. */
+  /* The pictures this page draws — the server's list (routes/trialChat.js
+     TRIAL_DRAWABLE), held here too so a tag outside it is never handed to the
+     renderer even if one arrives. tests/unit/trialDrawsPictures.test.js fails
+     if the two lists differ. */
+  var TRIAL_DRAWABLE = [
+    'FRACTION', 'NUMBER_LINE', 'INEQUALITY', 'SLOPE', 'POINTS',
+    'PIE_CHART', 'BAR_CHART', 'PERCENT_BAR', 'PLACE_VALUE',
+    'UNIT_CIRCLE', 'ANGLE', 'REGULAR_POLYGON', 'CIRCLE_DIAGRAM', 'COUNTERS',
+    'FUNCTION_GRAPH', 'SLIDER_GRAPH', 'SYSTEM_GRAPH', 'RATIONAL_GRAPH', 'DERIVATIVE_GRAPH'
+  ];
+
+  var TRIAL_VISUAL_SCRIPTS = [
+    '/js/visualTokenParser.js?v=20261125',
+    '/js/mathGraph.js?v=20261111',
+    '/js/inlineChatVisuals.js?v=20261125'
+  ];
+  var trialVisualsReady = null;
+
+  function loadScriptOnce(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('failed: ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function loadTrialVisuals() {
+    if (trialVisualsReady) return trialVisualsReady;
+    trialVisualsReady = TRIAL_VISUAL_SCRIPTS.reduce(function (chain, src) {
+      return chain.then(function () { return loadScriptOnce(src); });
+    }, Promise.resolve()).then(function () {
+      // The staged drawing (hops one after another, an endpoint then its
+      // shading) is a nicety: its absence must not cost the picture.
+      loadScriptOnce('/js/visual-motion.js?v=20261111').catch(function () {});
+      return !!window.inlineChatVisuals;
+    }).catch(function () {
+      trialVisualsReady = null;   // a dropped connection may be back next turn
+      return false;
+    });
+    return trialVisualsReady;
+  }
+
+  /* Split a reply into words and picture tags. A tag is "[NAME:…]" with NAME
+     in capitals, brackets balanced, never preceded by a backslash (so display
+     math "\\[ … \\]" is words). The same scan the server filters with. */
+  function splitTrialVisuals(text) {
+    var parts = [];
+    var buf = '';
+    var i = 0;
+    while (i < text.length) {
+      if (text[i] === '[' && text[i - 1] !== '\\' && /^\[\s*[A-Z][A-Z0-9_]*\s*:/.test(text.slice(i, i + 40))) {
+        var depth = 1;
+        var j = i + 1;
+        while (j < text.length && depth > 0) {
+          if (text[j] === '[') depth++;
+          else if (text[j] === ']') depth--;
+          j++;
+        }
+        if (depth === 0) {
+          if (buf.trim()) parts.push({ text: buf });
+          buf = '';
+          parts.push({ tag: text.slice(i, j) });
+          i = j;
+          continue;
+        }
+      }
+      buf += text[i];
+      i++;
+    }
+    if (buf.trim()) parts.push({ text: buf });
+    return parts;
+  }
+
+  function sanitizeTrialVisual(html) {
+    // Fail CLOSED. The picture's HTML is built from params the model wrote,
+    // and a visitor can steer those (label="…") by prompt injection. With no
+    // sanitizer on the page (blocked, failed to load) there is no picture: the
+    // slot is removed and the words stand alone. It used to return the HTML as-is.
+    if (!window.DOMPurify || typeof window.DOMPurify.sanitize !== 'function') return '';
+    // Handlers are attached by initializeVisuals, so losing inline onclick
+    // attributes here costs nothing.
+    return window.DOMPurify.sanitize(html, { USE_PROFILES: { html: true, svg: true, svgFilters: true } });
+  }
+
+  function renderTutorReply(bubble, text, row) {
+    var parts = splitTrialVisuals(text);
+    var hasTag = parts.some(function (p) { return !!p.tag; });
+    if (!hasTag) {
+      bubble.innerHTML = renderTrialMath(text);
+      return;
+    }
+
+    var slots = [];
+    bubble.innerHTML = '';
+    parts.forEach(function (p) {
+      var el = document.createElement('div');
+      if (p.tag) {
+        el.className = 'lp-chat-visual';
+        slots.push({ el: el, tag: p.tag });
+      } else {
+        el.className = 'lp-chat-text';
+        el.innerHTML = renderTrialMath(p.text.trim());
+      }
+      bubble.appendChild(el);
+    });
+
+    loadTrialVisuals().then(function (ok) {
+      var drew = false;
+      slots.forEach(function (slot) {
+        var html = '';
+        var name = (slot.tag.match(/^\[\s*([A-Z][A-Z0-9_]*)\s*:/) || [])[1];
+        if (ok && TRIAL_DRAWABLE.indexOf(name) !== -1) {
+          try {
+            var r = window.inlineChatVisuals.processMessage(slot.tag);
+            // Drawn only if the tag was consumed whole and without an error card.
+            if (r && r.hasVisuals && r.html && r.html.indexOf('icv-error') === -1 && !/\[\s*[A-Z][A-Z0-9_]*\s*:/.test(r.html.replace(/<[^>]*>/g, ''))) {
+              html = sanitizeTrialVisual(r.html);
+            }
+          } catch (e) { html = ''; }
+        }
+        if (html && html.trim()) { slot.el.innerHTML = html; drew = true; }
+        else if (slot.el.parentNode) slot.el.parentNode.removeChild(slot.el);
+      });
+      if (!drew) return;
+      try {
+        window.inlineChatVisuals.initializeVisuals(bubble);
+        if (window.VisualMotion && window.VisualMotion.play) window.VisualMotion.play(bubble);
+      } catch (e) { /* a picture that will not animate is still a picture */ }
+      // The bubble just grew: keep the reply's first line where it was put.
+      requestAnimationFrame(function () { if (row && row.parentNode) scrollTrialToReply(row); });
     });
   }
 
@@ -739,8 +937,29 @@
     trialMessages.scrollTop = trialMessages.scrollHeight;
   }
 
+  /* A reply is read from its first line. Pinning the pane to the bottom was
+     fine while the frame was tall; in a phone-sized pane a four-line reply
+     with a display equation is taller than the pane, so its opening scrolled
+     out of sight the moment it arrived and every turn began with scrolling
+     back up. Show the reply from its top — and the question it answers above
+     it, when both fit. */
+  function scrollTrialToReply(row) {
+    var pane = trialMessages.getBoundingClientRect();
+    var max = trialMessages.scrollHeight - trialMessages.clientHeight;
+    if (max <= 0) return;
+    var top = row.getBoundingClientRect().top - pane.top + trialMessages.scrollTop;
+    var prev = row.previousElementSibling;
+    if (prev && prev.classList.contains('lp-chat-row--student')) {
+      var prevTop = prev.getBoundingClientRect().top - pane.top + trialMessages.scrollTop;
+      var bottom = row.getBoundingClientRect().bottom - pane.top + trialMessages.scrollTop;
+      if (bottom - prevTop <= trialMessages.clientHeight - 16) top = prevTop;
+    }
+    trialMessages.scrollTop = Math.min(max, Math.max(0, top - 8));
+  }
+
   /* ── Math Symbol Keyboard ─────────────────────────── */
   if (trialMathToggle && trialMathBar) {
+    keepComposerFocus(trialMathBar);
     trialMathToggle.addEventListener('click', function () {
       var isVisible = trialMathBar.classList.contains('visible');
       trialMathBar.classList.toggle('visible', !isVisible);
@@ -749,7 +968,7 @@
       // honest, otherwise it announces "collapsed" over an open symbol bar.
       trialMathToggle.setAttribute('aria-expanded', String(!isVisible));
       trialMathToggle.setAttribute('aria-label', isVisible ? 'Open math symbols' : 'Close math symbols');
-      if (!isVisible) trialInput.focus();
+      if (!isVisible) trialInput.focus({ preventScroll: true });
     });
 
     trialMathBar.addEventListener('click', function (e) {
@@ -765,7 +984,7 @@
       trialInput.value = val.substring(0, start) + symbol + val.substring(end);
       var newPos = start + symbol.length;
       trialInput.setSelectionRange(newPos, newPos);
-      trialInput.focus();
+      trialInput.focus({ preventScroll: true });
     });
   }
 
@@ -779,6 +998,10 @@
       trialMathToggle.setAttribute('aria-expanded', 'false');
       trialMathToggle.setAttribute('aria-label', 'Open math symbols');
     }
+    // The wall needs the room more than the board does: in a bounded frame the
+    // dock and the gate together left the transcript nothing.
+    if (workDock) workDock.hidden = true;
+    if (stageEl) stageEl.classList.add('lp-trial-gated');
     trialGate.style.display = '';
 
     // Conversion hook: surface the XP earned this session above the message.
@@ -853,7 +1076,7 @@
     });
   }
 
-  var previewStage = document.querySelector('.lp-trial-stage');
+  var previewStage = stageEl;
   if (previewStage) {
     previewStage.addEventListener('dragover', function (e) {
       var types = (e.dataTransfer && e.dataTransfer.types) || [];

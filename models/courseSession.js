@@ -50,6 +50,9 @@ const moduleProgressSchema = new Schema({
   // Completed by passing the unit checkpoint as a test-out, not by working the
   // lesson (utils/courseMoveOn — owner decision 2026-10-18).
   testedOut: { type: Boolean, default: false },
+  // Completed because a placement showed the student already owns every skill
+  // in it — never sat (utils/coursePlacement.js).
+  placedOut: { type: Boolean, default: false },
   scaffoldProgress: { type: Number, default: 0, min: 0, max: 100 },
   // Share of the real exam this module represents (ACT reporting-category
   // percentage). Drives score-weighted progress in test-prep courses; null in
@@ -108,6 +111,20 @@ const courseSessionSchema = new Schema({
   // Shape: { credited: [skillId], notCredited: [skillId], clearedFromAbove: [skillId],
   //          startModuleId, coverage, totalCourseSkills, skippedForNoItems: [skillId] }.
   preAssessmentCompletedAt: { type: Date, default: null },
+  // Which course skill each served item was served FOR ({ problemId: skillId }).
+  // The bank keys items by its own ids and one bank skill can back two course
+  // skills, so the grade has to land on the skill the item was chosen to test.
+  preAssessmentServed: { type: Schema.Types.Mixed, default: null },
+  // The one-skill check in flight ("I think I already know this!"):
+  // { skillId, problemIds: [String], at }. Cleared when it is graded.
+  skillCheckServed: { type: Schema.Types.Mixed, default: null },
+  // Items shown in recent FAILED one-skill checks: [{ skillId, problemIds: [String] }],
+  // capped per skill. A failed check reveals what was missed, so the next
+  // attempt at that skill is drawn from other items.
+  skillCheckSeen: { type: Schema.Types.Mixed, default: null },
+  // Course skills proved by a one-skill check in THIS session (canonical ids).
+  // In a restarted course these — and only these — are skipped.
+  skillsProvenHere: { type: [String], default: [] },
   preAssessment: { type: Schema.Types.Mixed, default: null },
 
   // Overall progress
@@ -135,6 +152,14 @@ const courseSessionSchema = new Schema({
     enum: ['self', 'teacher', 'screener', 'system'],
     default: 'self'
   },
+
+  // The student restarted this course to take it from the beginning
+  // (POST /:id/restart). While set, placement does not close modules on what
+  // they already own and the tutor teaches every skill in full — only a skill
+  // they explicitly prove ("I think I already know this!") is skipped.
+  fromTheBeginning: { type: Boolean, default: false },
+  restartedAt: { type: Date },
+  restartCount: { type: Number, default: 0 },
 
   completedAt: { type: Date }
 }, { timestamps: true });

@@ -188,8 +188,6 @@ npm run seed:test
 # Run weekly digest (background job)
 npm run cron:weekly-digest
 
-# Archive old conversations
-npm run cron:archive
 ```
 
 ---

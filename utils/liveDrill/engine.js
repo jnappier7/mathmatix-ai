@@ -47,6 +47,10 @@ const DRILLS = {
   alg1m4: { native: require('./review/alg1Ch4'), title: 'Algebra 1 · Module 4 Review' },
   alg1m5: { native: require('./review/alg1Ch5'), title: 'Algebra 1 · Module 5 Review' },
   alg1m6: { native: require('./review/alg1Ch6'), title: 'Algebra 1 · Module 6 Review' },
+  // Semester exam reviews: the semester's chapter banks on one shelf each, plus the practice exam's own
+  // question types; on the Test Prep clocks — an exam question is not a six-second move. `recap`: its books
+  // re-collect lessons that have a drill of their own, so a topic search lands on the lesson first (search.js)
+  alg1s1: { native: require('./review/alg1Sem1'), title: 'Algebra 1 · Semester 1 Exam Review', scoring: 'prep', recap: true },
   alg1m7: { native: require('./review/alg1Ch7'), title: 'Algebra 1 · Module 7 Review' },
   alg1m8: { native: require('./review/alg1Ch8'), title: 'Algebra 1 · Module 8 Review' },
   alg1m9: { native: require('./review/alg1Ch9'), title: 'Algebra 1 · Module 9 Review' },
@@ -58,6 +62,7 @@ const DRILLS = {
   hgeo3: { native: require('./prep/hgeoCh3'), title: 'Honors Geometry · Chapter 3 Test Prep', scoring: 'prep' },
   hgeo4: { native: require('./review/hgeoCh4'), title: 'Honors Geometry · Chapter 4 Review' },
   hgeo5: { native: require('./review/hgeoCh5'), title: 'Honors Geometry · Chapter 5 Review' },
+  hgeos1: { native: require('./review/hgeoSem1'), title: 'Honors Geometry · Semester 1 Exam Review', scoring: 'prep', recap: true },
   hgeo6: { native: require('./review/hgeoCh6'), title: 'Honors Geometry · Chapter 6 Review' },
   hgeo7: { native: require('./review/hgeoCh7'), title: 'Honors Geometry · Chapter 7 Review' },
   hgeo8: { native: require('./review/hgeoCh8'), title: 'Honors Geometry · Chapter 8 Review' },
@@ -73,6 +78,7 @@ const DRILLS = {
   alg2u2: { native: require('./review/alg2Unit2'), title: 'Algebra 2 · Unit 2 Review' },
   alg2u3: { native: require('./review/alg2Unit3'), title: 'Algebra 2 · Unit 3 Review' },
   alg2u4: { native: require('./review/alg2Unit4'), title: 'Algebra 2 · Unit 4 Review' },
+  alg2s1: { native: require('./review/alg2Sem1'), title: 'Algebra 2 · Semester 1 Exam Review', scoring: 'prep', recap: true },
   // Fluency games: one reflex, fast, on the Math Facts clocks; server-scored solo runs feed a class leaderboard
   // `arena: 'labels'`: Knockout Arena can play it — every play is a figure and a few short fixed answers (knockout.js)
   congruence: { native: require('./fluency/congruence'), title: 'Honors Geometry · Triangle Congruence Fluency', scoring: 'facts', graded: true, arena: 'labels' },
@@ -109,8 +115,36 @@ function extractBank(html) {
 
 const cache = new Map();
 
+// ---------- dynamic drills (the skill bank, utils/liveDrill/catalog.js) ----------
+// A catalog skill becomes a drill at request time: its items are read from the Problem collection,
+// shaped into a native bank, and registered here under `skill:<skillId>`. Kept OUT of DRILLS on
+// purpose — DRILLS is the fixed list the host picker, the search index and the tests enumerate,
+// and a skill bank of several hundred entries that come and go would make every one of those lie.
+// Every reader of a drill's definition goes through `defOf`, which sees both tables.
+const DYNAMIC = new Map();
+function defOf(drillId) {
+  if (Object.prototype.hasOwnProperty.call(DRILLS, drillId)) return DRILLS[drillId];
+  const d = DYNAMIC.get(drillId);
+  if (d) d.touchedAt = Date.now();
+  return d || null;
+}
+/** Register (or replace) a dynamic drill. `def.native` is the bank; `def.title` what the card says. */
+function registerDrill(drillId, def) {
+  if (Object.prototype.hasOwnProperty.call(DRILLS, drillId)) throw new Error(`${drillId} is a fixed drill`);
+  const d = { ...def, dynamic: true, touchedAt: Date.now() };
+  DYNAMIC.set(drillId, d);
+  cache.delete(drillId); // a replaced bank is the one dealt from now on; open plays keep what they were dealt
+  return d;
+}
+function unregisterDrill(drillId) { DYNAMIC.delete(drillId); cache.delete(drillId); }
+/** Drop dynamic drills nobody has touched for `ms` (a game is minutes; a bank is rebuilt on the next request). */
+function sweepDynamic(ms) {
+  const cut = Date.now() - ms;
+  for (const [id, d] of DYNAMIC) if (d.touchedAt < cut) unregisterDrill(id);
+}
+
 function getDrill(drillId) {
-  const def = DRILLS[drillId];
+  const def = defOf(drillId);
   if (!def) return null;
   if (cache.has(drillId)) return cache.get(drillId);
   if (def.native) {
@@ -325,4 +359,4 @@ function publicPlay(play) {
   return pub;
 }
 
-module.exports = { DRILLS, getDrill, listPlaybooks, listSections, sectionsOfLabel, resolvePlaybook, dealPlay, publicPlay, RECENT, _extractBank: extractBank };
+module.exports = { DRILLS, defOf, registerDrill, unregisterDrill, sweepDynamic, getDrill, listPlaybooks, listSections, sectionsOfLabel, resolvePlaybook, dealPlay, publicPlay, RECENT, _extractBank: extractBank, _dynamic: DYNAMIC };

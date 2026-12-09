@@ -20,7 +20,7 @@ const Problem = require('../models/problem');
 const Skill = require('../models/skill');
 const ScreenerSession = require('../models/screenerSession'); // CTO REVIEW FIX: Persistent session storage
 const { initializeSession, processResponse, generateReport, identifyInterviewSkills } = require('../utils/adaptiveScreener');
-const { generateProblem, TEMPLATES } = require('../utils/problemGenerator');
+const { generateProblem, toProblemDoc, TEMPLATES } = require('../utils/problemGenerator');
 const { awardBadgesForSkills } = require('../utils/badgeAwarder');
 const { generateInterviewQuestions, evaluateResponse } = require('../utils/dynamicInterviewGenerator');
 
@@ -434,11 +434,24 @@ router.get('/next-problem', isAuthenticated, async (req, res) => {
       // Try template generation (templates are optimized for target difficulty)
       if (!problem) {
         try {
-          const generated = generateProblem(selectedSkillId, { difficulty: targetDifficulty });
-          problem = new Problem(generated);
-          await problem.save();
-        } catch {
-          // No template available for this skill
+          const doc = toProblemDoc(generateProblem(selectedSkillId, { difficulty: targetDifficulty }));
+          // Assigned only once it is IN the bank. `problem = new Problem(...)`
+          // followed by a save that threw left an unsaved document in hand:
+          // it was served (no question text) and /submit-answer then 404'd on
+          // it, a dead end the student could not get past. The id is derived
+          // from the content, so the same generated item may already exist.
+          const saved = await Problem.findOneAndUpdate(
+            { problemId: doc.problemId },
+            { $setOnInsert: doc },
+            { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+          );
+          problem = (saved && saved.prompt) ? saved : null;
+        } catch (genErr) {
+          // No template for this skill is the ordinary case; anything else is worth reading.
+          if (!/No templates found/.test(genErr.message)) {
+            console.warn(`[Screener] Generated problem for ${selectedSkillId} could not be stored: ${genErr.message}`);
+          }
+          problem = null;
         }
       }
 
@@ -1075,6 +1088,18 @@ router.post('/complete', isAuthenticated, async (req, res) => {
     session.endTime = new Date();
     await session.save();
 
+    // A placement that proves skills also shortens the courses the student is
+    // in: every module whose skills are now all owned is closed and the course
+    // moves to the first one that is not (utils/coursePlacement.js). Until this
+    // ran here, a Starting Point taken from a course's own entry card changed
+    // nothing in that course. Non-fatal, like the cascade above.
+    let coursePlacements = [];
+    try {
+      coursePlacements = await require('../utils/coursePlacementService').applyPlacementToActiveCourses(user);
+    } catch (placementError) {
+      console.error('[Screener] course placement failed (non-fatal):', placementError);
+    }
+
     // ★ THE LADDER ★ Built AFTER the save, from the mastery map the writes and
     // the cascade above just produced — so what the student is shown is the
     // state the system actually holds, not a projection of it. This is what the
@@ -1097,6 +1122,7 @@ router.post('/complete', isAuthenticated, async (req, res) => {
       report,
       sessionType: session.sessionType || 'starting-point',
       ...(ladder ? { ladder } : {}),
+      ...(coursePlacements.length ? { coursePlacements } : {}),
       ...(growthSummary ? { growthSummary } : {}),
       message: isGrowth
         ? 'Growth Check complete! Here’s how you’ve grown.'

@@ -470,13 +470,82 @@
     }, 3500);
   }
 
-  // ── Auth check (redirect if not logged in) ───────
+  // ── Signed out: a contact form, not a login wall ──
+  // This page is where every public "Contact Us" / "Request a Teacher Account"
+  // link lands. It used to send anyone without a session to the login page —
+  // including teachers, who cannot create an account themselves.
+  function showGuestContact() {
+    const section = document.getElementById('section-guest-contact');
+    if (!section) return;
+    [btnNewTicket, btnMyTickets].forEach((b) => { if (b) b.style.display = 'none'; });
+    hideAllSections();
+    section.style.display = 'block';
+    const lead = document.querySelector('.support-header p');
+    if (lead) lead.textContent = 'Send us a message below, or email us. No account needed.';
+
+    const topic = document.getElementById('guest-topic');
+    const schoolGroup = document.getElementById('guest-school-group');
+    const title = document.getElementById('guest-title');
+    const intro = document.getElementById('guest-intro');
+    const status = document.getElementById('guest-status');
+    const form = document.getElementById('guest-form');
+    const submit = document.getElementById('guest-submit');
+
+    const wanted = new URLSearchParams(window.location.search).get('topic');
+    if (wanted && [...topic.options].some((o) => o.value === wanted)) topic.value = wanted;
+
+    function syncTopic() {
+      const needsSchool = topic.value === 'teacher-account' || topic.value === 'school-license';
+      schoolGroup.style.display = needsSchool ? '' : 'none';
+      if (topic.value === 'teacher-account') {
+        title.textContent = 'Request a teacher account';
+        intro.textContent = 'Tell us where you teach. We verify the school, set your account up, and reply by email.';
+      } else if (topic.value === 'school-license') {
+        title.textContent = 'Ask about a school license';
+        intro.textContent = 'Tell us about your school or district and roughly how many students. A real person replies by email.';
+      } else {
+        title.textContent = 'Send us a message';
+        intro.textContent = 'No account needed. A real person reads these and replies by email.';
+      }
+    }
+    topic.addEventListener('change', syncTopic);
+    syncTopic();
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      status.style.color = '';
+      status.textContent = 'Sending…';
+      submit.disabled = true;
+      try {
+        const res = await csrfFetch('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('guest-name').value,
+            email: document.getElementById('guest-email').value,
+            topic: topic.value,
+            school: document.getElementById('guest-school').value,
+            message: document.getElementById('guest-message').value,
+            website: document.getElementById('guest-website').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.message || 'Could not send your message. Please email support@mathmatix.ai.');
+        form.style.display = 'none';
+        title.textContent = 'Thanks — we have your message';
+        intro.textContent = 'We will reply to the email address you gave us. If it is urgent, write to support@mathmatix.ai.';
+      } catch (err) {
+        status.style.color = '#b91c1c';
+        status.textContent = err.message;
+        submit.disabled = false;
+      }
+    });
+  }
+
   async function checkAuth() {
     try {
       const res = await fetch('/api/support/tickets/my');
-      if (res.status === 401 || res.status === 403) {
-        window.location.href = '/login.html?redirect=' + encodeURIComponent('/contact-support.html');
-      }
+      if (res.status === 401 || res.status === 403) showGuestContact();
     } catch (err) {
       // Network error — let page render, user can still see FAQ / email
     }

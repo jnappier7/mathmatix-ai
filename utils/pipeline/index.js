@@ -16,7 +16,7 @@
  * @module pipeline
  */
 
-const { isRecheckRequest, findRecheckTarget } = require('./recheck');
+const { isRecheckRequest, findRecheckTarget, restatedSubmission } = require('./recheck');
 const { observe, MESSAGE_TYPES } = require('./observe');
 const { diagnose, extractBareExpression } = require('./diagnose');
 const { decide, ACTIONS } = require('./decide');
@@ -24,6 +24,9 @@ const { generate, assemblePrompt } = require('./generate');
 const { attachVerifiedTwin } = require('../twinGenerator');
 const { verify } = require('./verify');
 const activeProblemState = require('./activeProblem');
+const { solvesLikePin } = require('./poseStamp');
+const openQuestionRecord = require('./openQuestion');
+const { questionBuildsOnAnswer } = require('./builtOnMiss');
 const { detectParallelExampleIntroduction } = require('../worksheetGuard');
 const { judgeReply, PROD_JUDGES } = require('../replyJudges');
 const judgeMetrics = require('../judgeMetrics');
@@ -36,6 +39,9 @@ const {
   pinnedProblemForAnswer,
   statedSolution,
   classifyPinState,
+  boardProblemStatement,
+  statesPinnedMath,
+  llmVerifyAnswer,
   llmVerifyConceptual,
   isConceptualQuestion,
   isProseAnswer,
@@ -51,7 +57,8 @@ const { buildSidecar, mergeLlmSignals, getSignalStats } = require('./sidecar');
 const { computeSessionMood, buildMoodDirective } = require('./sessionMood');
 const { generateSuggestions } = require('./suggestions');
 const { assembleEvidence } = require('./evidenceAccumulator');
-const { settleBoardTurn } = require('./boardSettle');
+const { settleBoardTurn, dropFillIns } = require('./boardSettle');
+const { isWorkBoardEnabled } = require('../featureFlags');
 const { assistanceLevelForTurn } = require('./assistanceLadder');
 const { buildBoardStateBlock } = require('./boardStateBlock');
 
@@ -91,6 +98,8 @@ const { getBoardLlmMode, proposeBoardCommands } = require('./boardLlm');
 const { applyVisualGate } = require('../visualGate');
 const { gateInlineGraphTags, containsInlineGraphTag } = require('./inlineGraphGate');
 const { gateNumberLineTags, containsNumberLineTag } = require('./numberLineGate');
+const { problemFromStudentText } = require('./statedProblem');
+const { tilesPromiseCard } = require('./tilesBackfill');
 const { buildDecisionDoc, persistVisualDecisions } = require('../visualDecisionLog');
 const { auditTurn } = require('../turnTypeAudit');
 const structuredMetrics = require('../structuredTutorMetrics');
@@ -190,6 +199,21 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
     }
   }
 
+  // ── "I said x = 7 or x = -2. Is my answer right or not?" ──
+  // The claim is restated in the message, so grade the message as that claim.
+  // Marked as a re-check so decide answers the question asked, first and
+  // plainly, and nothing counts it as a fresh attempt.
+  const restated = recheckDepth === 0 ? restatedSubmission(message) : null;
+  if (restated) {
+    const graded = await observeAndDiagnose(restated, ctx, { emitStatus, recheckDepth: 1 });
+    console.log(`[Pipeline] Verdict request restating its answer: ${graded.diagnosis.type} (${graded.diagnosis.verificationState})`);
+    graded.diagnosis.recheck = { of: restated.slice(0, 200) };
+    if (graded.diagnosis.verificationState === VERIFICATION_STATES.NOT_APPLICABLE) {
+      graded.diagnosis.verificationState = VERIFICATION_STATES.UNVERIFIED;
+    }
+    return { ...graded, observation: { ...graded.observation, isRecheck: true } };
+  }
+
   // ── Stage 1: OBSERVE ──
   const recentUserMessages = ctx.conversation.messages
     .filter(msg => msg.role === 'user')
@@ -207,8 +231,18 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
     .slice(-6)
     .map(msg => msg.problemResult);
 
+  // The student's messages since the tutor last confirmed a correct answer —
+  // what "still stuck" is counted over (observe.detectStreaks).
+  const allMessages = ctx.conversation.messages;
+  let lastSolveAt = -1;
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    if (allMessages[i].role === 'assistant' && allMessages[i].problemResult === 'correct') { lastSolveAt = i; break; }
+  }
+  const streakUserMessages = allMessages.slice(lastSolveAt + 1).filter(msg => msg.role === 'user').slice(-6);
+
   const observation = observe(message, {
     recentUserMessages,
+    streakUserMessages,
     recentAssistantMessages,
     recentProblemResults,
     hasRecentUpload: ctx.hasRecentUpload || false,
@@ -357,10 +391,18 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
         && typeof newestTurn?.content === 'string' && newestTurn.content.includes('?')
         ? newestTurn.content
         : null;
+      // The board problem as posed, when the chosen turn does not state it: the
+      // givens a sub-question refers to, and the second target checked below.
+      const pinTex = ctx.conversation?.boardProblem?.tex || null;
+      const boardStatement = !pinnedProblem && pinTex
+        && !statesPinnedMath(problemText, pinTex) && !solvesLikePin(problemText, pinTex)
+        ? boardProblemStatement(pinTex, ctx.conversation?.messages || [])
+        : null;
       llmVerificationPromise = verifyWithEscalation(problemText, verificationCandidate, {
         fullStudentMessage: message,
         earlierContext,
         latestQuestion,
+        boardProblem: boardStatement,
       })
         .then(verdict => {
           const tier = verdict.escalated ? `escalated→${verdict.tier}` : verdict.tier;
@@ -395,7 +437,78 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
           });
           return verdict;
         });
+
+      // ── The board problem gets a say before a rejection stands ──
+      // The call above grades against the tutor's newest question. A student
+      // does not always answer that question: with the tutor on a sub-step or
+      // a parallel example, they jump to the answer of the problem on the
+      // board. Owner session, 2026-11-25: asked for the factors of a parallel
+      // example, the student gave the complete, correct derivative of their
+      // own function — graded against the parallel, it comes back INCORRECT.
+      // Solving the problem you were given is never wrong, so the same answer
+      // is checked against the board problem as posed, and a match there
+      // affirms it. AFFIRM-ONLY: this call can lift a rejection or fill a
+      // silence; it never rejects and never overrides an affirmation. Tier 1
+      // only, and skipped when the chosen turn already states the pin.
+      if (!boardStatement && pinTex) {
+        // The problem graded IS the board problem (the pose itself, or a
+        // stated "x = …" for it), so a correct verdict is about the board.
+        llmVerificationPromise = llmVerificationPromise.then(v => (v && v.isCorrect === true ? { ...v, answersBoardProblem: true } : v));
+      }
+      if (boardStatement) {
+        const boardStart = Date.now();
+        const boardPromise = llmVerifyAnswer(boardStatement, verificationCandidate, { fullStudentMessage: message })
+          .then(verdict => {
+            verifyMetrics.recordVerification({
+              verdict,
+              tier: VERIFIER_MODEL,
+              mathType: mathTypeOf(pinTex),
+              skillId: verifySkillId,
+              latencyMs: Date.now() - boardStart,
+              ...problemLabels,
+              problemSource: 'board_crosscheck',
+            });
+            return verdict;
+          })
+          .catch(() => null);
+        const againstQuestion = llmVerificationPromise;
+        llmVerificationPromise = Promise.all([againstQuestion, boardPromise]).then(([asked, board]) => {
+          // Right for the question AND for the board problem: the answer
+          // finishes the problem, which is what lets the board close its card.
+          if (asked.isCorrect === true && board && board.isCorrect === true) {
+            return { ...asked, answersBoardProblem: true };
+          }
+          // Right for the question, and NOT the board problem's answer. For a
+          // sub-step that is the normal case ("what is 1/3 of 24?" → 8). It is
+          // also what a wrong final answer looks like when the tutor's own
+          // question was built on the student's mistake — see builtOnMiss below.
+          if (asked.isCorrect === true && board && board.isCorrect === false) {
+            return { ...asked, boardRejects: true };
+          }
+          if (asked.isCorrect !== true && board && board.isCorrect === true) {
+            console.log(`[Pipeline] LLMVerify: answers the board problem (confidence: ${board.confidence.toFixed(2)}, modelAnswer: ${board.modelAnswer}) — ${asked.isCorrect === false ? 'lifting the rejection against the latest question' : 'affirmed'}`);
+            return { ...board, tier: VERIFIER_MODEL, escalated: false, escalationResolved: false, answersBoardProblem: true };
+          }
+          return asked;
+        });
+      }
     }
+  }
+
+  // ── Open question, in shadow ──
+  // The tutor's last turn may carry a record of what it asked, keyed when it
+  // was asked (openQuestion.js). Grade this reply against that record alone,
+  // beside the graders below, and compare afterwards. It decides nothing here:
+  // not awaited, not read by diagnose, never the verdict the student gets.
+  let openQuestionShadowPromise = null;
+  const openQuestion = recheckDepth === 0 && openQuestionRecord.enabled()
+    ? openQuestionRecord.latestOpenQuestion(ctx.conversation?.messages)
+    : null;
+  if (openQuestionRecord.isGradeable(openQuestion) && (verificationCandidate || hasMathematicalContent(message))) {
+    openQuestionShadowPromise = openQuestionRecord.gradeOpenQuestion(openQuestion, message, {
+      candidate: observation.answer?.value || null,
+      firstName: ctx.user?.firstName || null,
+    });
   }
 
   // ── Stage 2: DIAGNOSE ──
@@ -416,6 +529,48 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
     conceptualVerificationPromise,
   });
 
+  // Did the verifier's affirmation cover the problem on the board? The board
+  // closes a card on that (boardSynthesizer, verify path d), never on a
+  // correct sub-step.
+  if (diagnosis.isCorrect === true && diagnosis.verificationSource === 'llm' && llmVerificationPromise) {
+    try {
+      const v = await llmVerificationPromise;
+      if (v && v.answersBoardProblem === true) diagnosis.answersBoardProblem = true;
+      // ── A right answer to a question built on a wrong one ──
+      // Live, 2026-11-26, on 3/4 + 2/3: the student gave the numerators as
+      // "9 and 6" (2/3 is 8/12). That was graded incorrect — and the tutor's
+      // reply went on to ask "what do you get when you add 9 and 6?". "15/12"
+      // IS the answer to that question, so it was stamped correct, the tutor
+      // said "That's correct: 15/12" and moved to a new problem, with XP and a
+      // "Comeback!" on top. The right answer is 17/12.
+      //
+      // Marked by: the student's previous answer was graded incorrect; this
+      // answer is right only for the tutor's follow-up; the verifier, checking
+      // it against the board problem itself, rejected it; and that follow-up
+      // was built on the wrong values. This never calls the answer WRONG. It
+      // withholds the confirmation: no verdict, and the tutor is told why and
+      // sent back to the earlier values (decide, builtOnMiss).
+      const lastTutor = recentAssistantMessages[recentAssistantMessages.length - 1];
+      const previousAnswer = [...recentUserMessages].reverse().map(m => m.content).find(c => c && c !== message) || null;
+      if (v && v.boardRejects === true && lastTutor && lastTutor.problemResult === 'incorrect'
+          // …and the tutor's question took the wrong values as given. Without
+          // this, a student who simply fixes a missed sub-step would lose the
+          // confirmation they earned (builtOnMiss.js).
+          && await questionBuildsOnAnswer(lastTutor.content, previousAnswer)) {
+        console.log(`[Pipeline] "${verificationCandidate}" answers the tutor's follow-up but not the board problem, and the previous answer was never corrected — confirmation withheld`);
+        Object.assign(diagnosis, {
+          type: 'unverifiable',
+          isCorrect: null,
+          correctAnswer: null,
+          evidence: null,
+          verificationSource: null,
+          demonstratedReasoning: false,
+          builtOnMiss: { previousAnswer: String(previousAnswer).slice(0, 200) },
+        });
+      }
+    } catch (_) { /* no signal */ }
+  }
+
   // ── The tutor's licence to make a correctness claim ──
   // Attached to the diagnosis so every downstream stage reads one value rather
   // than re-deriving "did anything verify this?" from isCorrect/type/source.
@@ -425,14 +580,52 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
   // A plain ask ("can you help me with 2x+5=17") carries no work of the
   // student's to be right or wrong about, so it is NOT_APPLICABLE, not
   // UNVERIFIED — see isPlainAsk for what stays restricted.
+  // ── Test-prep review: the student named the stored key ──
+  // The verifier grades against whatever problem it believes is open — a
+  // sub-question, a board pin — and knows nothing of the missed question's
+  // key. A bare "C" has no value for it to check at all. The key the student
+  // just named IS the verdict here; a rejection from a grader looking at
+  // something else must not reach the tutor as "that's wrong".
+  if (ctx.actReviewMiss && ctx.actReviewMiss.namedNow && diagnosis.isCorrect !== true) {
+    console.log(`[Pipeline] Review miss: student named the stored key — verdict set to correct (was ${diagnosis.type})`);
+    Object.assign(diagnosis, {
+      type: 'correct',
+      isCorrect: true,
+      correctAnswer: null,
+      misconception: null,
+      verificationSource: 'review-key',
+      evidence: {
+        isCorrect: true,
+        independenceLevel: null,
+        misconceptionHit: null,
+        responseTimeCategory: null,
+        problemContext: observation.problemContext,
+        timestamp: new Date(),
+      },
+    });
+  }
+
   diagnosis.verificationState = deriveVerificationState(
     diagnosis,
     hasMathematicalContent(message) && !isPlainAsk(message, observation, verificationCandidate)
   );
 
+  if (openQuestionShadowPromise) {
+    openQuestionShadowPromise = openQuestionShadowPromise.then((shadow) => {
+      const live = openQuestionRecord.label(diagnosis.isCorrect);
+      const mine = openQuestionRecord.label(shadow.isCorrect);
+      if (live !== mine) {
+        console.log(`[OpenQuestion] shadow ${mine} vs live ${live} (${diagnosis.verificationSource || 'no source'}) on a ${openQuestion.kind} question, via ${shadow.via}`);
+      }
+      verifyMetrics.recordOpenQuestionShadow({ live, shadow: mine, kind: openQuestion.kind, via: shadow.via, matched: shadow.matched });
+      return shadow;
+    }).catch(() => null);
+  }
+
   return {
     observation, recentUserMessages, recentAssistantMessages,
     verificationCandidate, llmVerificationPromise, pinnedAtTurnStart, diagnosis,
+    openQuestion, openQuestionShadowPromise,
   };
 }
 
@@ -708,6 +901,8 @@ async function runPipeline(message, ctx) {
     modeTransition: modeTransition?.shouldTransition ? modeTransition : null,
     hasRecentUpload: ctx.hasRecentUpload || false,
     user: ctx.user || null,
+    // Surfaces that draw only some pictures say which (the landing preview).
+    drawableVisuals: ctx.drawableVisuals || null,
     // For the one-ask guard: decide reads the LAST assistant message to know
     // whether the tutor already asked this student to explain this work.
     conversation: ctx.conversation || null,
@@ -1071,6 +1266,14 @@ async function runPipeline(message, ctx) {
     }
   }
 
+  // The equation lines already on the card in focus, oldest first. The guard
+  // needs them for two things a student does every solve: giving only the side
+  // that changed ("6x + 7" — the other side is on the line above), and naming
+  // a move whose landing line continues the last one.
+  const boardLinesInFocus = (ctx.conversation?.boardLedger?.current?.steps || [])
+    .filter(c => c && (c.action === 'resolve' || c.action === 'verify') && typeof c.tex === 'string' && c.tex.trim())
+    .map(c => c.tex);
+
   if (rawLlmBoardCommands.length > 0) {
     const guardResult = enforcePedagogyRule({
       commands: rawLlmBoardCommands,
@@ -1087,6 +1290,11 @@ async function runPipeline(message, ctx) {
       // Lets the scaffold guard tell a legit missing-factor card (result
       // stated in this very reply) from a backwards one that leaks it.
       tutorReplyText: verified.text || null,
+      // What the student's tile mat now shows is a line they made.
+      studentBoardLines: (ctx.conversation?.boardLedger?.current?.steps || [])
+        .filter(c => c && c.action === 'tiles' && c.mat && c.mat.now && typeof c.mat.now.tex === 'string')
+        .map(c => c.mat.now.tex),
+      boardLines: boardLinesInFocus,
     });
     llmBoardCommands = guardResult.allowed;
     if (guardResult.dropped.length > 0) {
@@ -1173,6 +1381,10 @@ async function runPipeline(message, ctx) {
       recentUserMessages: recentUserMessagesForBoard,
       lastBoardActionInConversation: ctx.conversation?.lastBoardAction || null,
       tutorReplyText: verified.text || null,
+      pinnedProblemTex: ctx.conversation?.boardProblem?.tex || null,
+      focusProblemTex: ctx.conversation?.boardLedger?.current?.problemTex || null,
+      pinnedAnswer: diagnosis.correctAnswer || null,
+      boardLines: boardLinesInFocus,
     });
     guardedSynth = synthGuard.allowed;
     if (synthGuard.dropped.length > 0) {
@@ -1273,6 +1485,40 @@ async function runPipeline(message, ctx) {
       || ctx.conversation?.boardProblem?.tex || null,
   });
 
+  // The same promise, kept on the card: "let me get the tiles out" with no
+  // tiles card is the board contradicting the chat. The line is the problem in
+  // focus — nothing the student has not already been given — and it goes
+  // through the guard like any other card (not drawable → no card).
+  // Board ON only: with it off nothing draws the card, and a tiles step in the
+  // ledger would only pad the step count the teacher's live view reads.
+  if (isWorkBoardEnabled() && tilesTabBackfill && !verified.boardCommands.some(c => c.action === 'tiles')) {
+    // The guard is told the real pin, and the problem posed this turn only as
+    // one of this turn's verified pose commands (tilesBackfill.js). It used to
+    // be handed the tiles line itself as the pin, so it could never say no.
+    const turnPoseTex = (verified.boardCommands.find(c => c.action === 'pose' && c.tex) || {}).tex || null;
+    const pinTex = ctx.conversation?.boardProblem?.tex || null;
+    const tilesTex = turnPoseTex || pinTex;
+    if (tilesTex) {
+      const { card, reason } = tilesPromiseCard({
+        tilesTex,
+        turnPoseTex,
+        pinnedProblemTex: pinTex,
+        userMessage: message,
+        recentUserMessages: recentUserMessagesForBoard,
+        lastBoardAction: ctx.conversation?.lastBoardAction || null,
+        studentBoardLines: (ctx.conversation?.boardLedger?.current?.steps || [])
+          .map(s => s && s.action === 'tiles' && s.mat && s.mat.now && s.mat.now.tex)
+          .filter(Boolean),
+      });
+      if (card) {
+        verified.boardCommands = verified.boardCommands.concat([card]);
+        boardLogger.info('Tiles-promise backfill added tiles card', { tex: tilesTex });
+      } else {
+        boardLogger.info('Tiles-promise backfill: no card', { tex: tilesTex, reason });
+      }
+    }
+  }
+
   if (!tilesTabBackfill
       && !verified.boardCommands.some(c => c.action === 'graph' || c.action === 'image')) {
     const fallbackImage = synthesizeFallbackImage({
@@ -1309,19 +1555,40 @@ async function runPipeline(message, ctx) {
   // Read the mode once. `off` is a complete, zero-cost bypass (true kill
   // switch): the whole stage is skipped, no evaluation, no writes.
   const visualGateMode = process.env.VISUAL_GATE_MODE || 'live_control';
+
+  // What both visual gates below judge a graph against. The pin and a graded
+  // answer come first, exactly as before. With NEITHER — the turn a problem is
+  // first stated (the pin is written after these gates run), or a problem the
+  // board never pins ("find the roots of x^2-5x+6") — the problem is read from
+  // what the student wrote (statedProblem.js). Before that fallback the status
+  // was 'unknown' and a graph of the student's own function passed untouched.
+  const visualActiveProblem = () => {
+    const pinnedTex = ctx.conversation?.boardProblem?.tex || null;
+    const known = {
+      problemText: pinnedTex,
+      normalizedExpression: pinnedTex,
+      correctAnswer: diagnosis.correctAnswer || null,
+      problemType: diagnosis.problemType || null,
+      status: diagnosis.isCorrect === true
+        ? 'solved'
+        : ((pinnedTex || diagnosis.correctAnswer) ? 'unsolved' : 'unknown'),
+    };
+    if (known.status !== 'unknown') return known;
+    const stated = problemFromStudentText([message, ...(ctx.conversation?.messages || [])
+      .filter((m) => m && m.role === 'user').slice(-3).map((m) => m.content).reverse()]);
+    if (!stated) return known;
+    return {
+      ...known,
+      problemText: stated.problemText,
+      normalizedExpression: stated.problemText,
+      statedForms: stated.forms,
+      status: 'unsolved',
+    };
+  };
   if (visualGateMode !== 'off'
       && verified.boardCommands.some(c => c.action === 'graph' || c.action === 'image')) {
     try {
-      const pinnedTex = ctx.conversation?.boardProblem?.tex || null;
-      const activeProblem = {
-        problemText: pinnedTex,
-        normalizedExpression: pinnedTex,
-        correctAnswer: diagnosis.correctAnswer || null,
-        problemType: diagnosis.problemType || null,
-        status: diagnosis.isCorrect === true
-          ? 'solved'
-          : ((pinnedTex || diagnosis.correctAnswer) ? 'unsolved' : 'unknown'),
-      };
+      const activeProblem = visualActiveProblem();
       const learningState = {
         concept: ctx.activeSkill?.name || null,
         misconception: diagnosis.misconception?.name || null,
@@ -1399,16 +1666,7 @@ async function runPipeline(message, ctx) {
   // a gate error leaves the text untouched and never breaks the response.
   if (visualGateMode !== 'off' && containsInlineGraphTag(verified.text)) {
     try {
-      const pinnedTex = ctx.conversation?.boardProblem?.tex || null;
-      const activeProblem = {
-        problemText: pinnedTex,
-        normalizedExpression: pinnedTex,
-        correctAnswer: diagnosis.correctAnswer || null,
-        problemType: diagnosis.problemType || null,
-        status: diagnosis.isCorrect === true
-          ? 'solved'
-          : ((pinnedTex || diagnosis.correctAnswer) ? 'unsolved' : 'unknown'),
-      };
+      const activeProblem = visualActiveProblem();
       const learningState = {
         concept: ctx.activeSkill?.name || null,
         misconception: diagnosis.misconception?.name || null,
@@ -1621,12 +1879,22 @@ async function runPipeline(message, ctx) {
   // back into its card instead of sealing it (2026-10-05: one problem, five
   // cards); a genuinely new pose gets its `clear`; then lastBoardAction, the
   // pin and the persisted ledger follow. Non-fatal by design.
+  // No fill-in card leaves the pipeline, with or without a conversation to
+  // settle against (the landing-page preview has none).
+  if (Array.isArray(verified.boardCommands)) {
+    const fill = dropFillIns(verified.boardCommands);
+    if (fill.dropped) {
+      verified.boardCommands = fill.commands;
+      console.log(`[Pipeline] Dropped ${fill.dropped} fill-in card(s) — fill-ins are retired`);
+    }
+  }
   if (ctx.conversation) {
     try {
       const pinTexBefore = ctx.conversation?.boardProblem?.tex || null;
       const settled = settleBoardTurn({
         commands: verified.boardCommands,
         message,
+        tutorText: verified.text || null,
         pinTex: pinTexBefore,
         lastBoardAction: ctx.conversation.lastBoardAction || null,
         ledger: ctx.conversation.boardLedger || null,
@@ -2202,6 +2470,15 @@ async function runPipeline(message, ctx) {
     } catch (err) {
       console.error('[Pipeline] Post-persist conversation save error:', err.message);
     }
+  }
+
+  // ── Open question: read what this reply asked, for the next turn ──
+  // After the save, and deliberately not awaited — see stampLatestTurn.
+  if (!ctx.skipPersist) {
+    openQuestionRecord.stampLatestTurn(ctx.conversation, {
+      firstName: ctx.user?.firstName || null,
+      onStamp: verifyMetrics.recordOpenQuestionStamp,
+    });
   }
 
   const pipelineTime = Date.now() - startTime;

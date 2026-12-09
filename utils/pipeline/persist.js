@@ -17,8 +17,9 @@
 const BRAND_CONFIG = require('../brand');
 const { sendSafetyConcernAlert } = require('../emailService');
 const { recordMisconception } = require('../misconceptionDetector');
-const { disclosureConcern } = require('../contentFilter');
-const { parseCleanProblem, verifyAnswer } = require('../mathSolver');
+const { resolveSafetyConcern } = require('../contentFilter');
+const { verifyAnswer } = require('../mathSolver');
+const { solverStampFor } = require('./poseStamp');
 const { solvePosedProblem, isWordProblemPose } = require('./llmVerifier');
 
 // A word-problem stamp is started as soon as the tutor message is pushed and
@@ -270,8 +271,10 @@ async function persist(params) {
   // The model's <SAFETY_CONCERN> tag first; else the server's own reading of
   // the student's words. The model does not reliably tag — on gpt-4o-mini it
   // answered 7 of 8 disclosures kindly and tagged ONE (live safety eval,
-  // 2026-10-17), so without this fallback no adult was told.
-  const safetyConcern = extracted.safetyConcern || disclosureConcern(originalMessage);
+  // 2026-10-17), so without this fallback no adult was told. The other way
+  // round too: a tag on school hyperbole ("gonna die if I fail") is vetoed —
+  // see resolveSafetyConcern.
+  const safetyConcern = resolveSafetyConcern(extracted.safetyConcern, originalMessage);
   if (safetyConcern) {
     console.error(`[Persist] SAFETY CONCERN - User ${user._id} (${user.firstName}) - ${safetyConcern}`);
     sendSafetyConcernAlert(
@@ -413,19 +416,18 @@ async function persist(params) {
     // catch-all. The bogus answer would otherwise poison the next
     // turn's diagnose stage and trigger an incorrect "answer wrong"
     // injection on a right answer.
-    const mathResult = parseCleanProblem(responseText);
-    if (mathResult.hasMath && mathResult.solution?.success) {
+    //
+    // solverStampFor also refuses math the turn only MENTIONS (a restated
+    // solution, a fraction inside a longer ask, a parallel example's equation
+    // ahead of a different question) — see poseStamp.asksForKey.
+    const stamp = solverStampFor(responseText);
+    if (stamp) {
+      const mathResult = stamp.parsed;
       const lastIdx = conversation.messages.length - 1;
-      const problemType = mathResult.problem.type;
-      const correctAnswer = String(mathResult.solution.answer);
+      const problemType = stamp.info.type;
+      const correctAnswer = stamp.info.correctAnswer;
 
-      conversation.messages[lastIdx].problemInfo = {
-        type: problemType,
-        correctAnswer,
-        ...(Array.isArray(mathResult.solution.roots) && mathResult.solution.roots.length > 1
-          ? { roots: mathResult.solution.roots }
-          : {}),
-      };
+      conversation.messages[lastIdx].problemInfo = stamp.info;
 
       // Record this AI-generated problem in the user's recent-problems history
       // so warmup/lesson prompts can avoid re-serving it within 7 days.
@@ -724,8 +726,16 @@ async function persist(params) {
   // A problem is still open after this turn (a step, a hint, a question) when
   // one was pinned or in progress and the turn did not finish it. The standing
   // "go review X" nudges wait for the gap between problems.
+  //
+  // Also mid-problem: the tutor just asked the student something. A problem the
+  // student typed into chat is not always pinned by this point in its first
+  // turn, and a "2 daily quests remaining" card landed on top of the question
+  // they were about to answer (external QA, 2026-12-06).
+  // Ends on a question mark, give or take closing punctuation, markup or an emoji.
+  const tutorAskedSomething = /\?[^\p{L}\p{N}?]{0,8}$/u.test(String(responseText || '').trim());
   const midProblem = !results.problemAnswered
-    && !!(pinnedProblemTex || conversation.lastProblemState || conversation.boardLedger?.current);
+    && (tutorAskedSomething
+      || !!(pinnedProblemTex || conversation.lastProblemState || conversation.boardLedger?.current));
   results.nextActions = getNextActions(user, {
     leveledUp: results.leveledUp || false,
     badgeEarned: !!results.badgeAwarded,

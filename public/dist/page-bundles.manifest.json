@@ -2,7 +2,7 @@
   "chat.html": {
     "css": [
       {
-        "href": "/dist/css/chat-css0.4d757b47.css",
+        "href": "/dist/css/chat-css0.38946a60.css",
         "files": [
           "/css/file-upload.css",
           "/css/responsive-resources.css",
@@ -63,14 +63,14 @@
         ]
       },
       {
-        "src": "/dist/js/chat-js2.777535f1.js",
+        "src": "/dist/js/chat-js2.2628b18d.js",
         "files": [
           "/js/voice-stream-client.js?v=3",
           "/js/voice-controller.js"
         ]
       },
       {
-        "src": "/dist/js/chat-js3.a3a52841.js",
+        "src": "/dist/js/chat-js3.74c669a7.js",
         "files": [
           "/js/chat-board-integration.js",
           "/js/placementLadder.js",
@@ -82,7 +82,7 @@
         ]
       },
       {
-        "src": "/dist/js/chat-js4.0d1930af.js",
+        "src": "/dist/js/chat-js4.e8ebee68.js",
         "files": [
           "/js/diagram-display.js",
           "/js/inlineChatVisuals.js"
@@ -133,7 +133,7 @@
         ]
       },
       {
-        "src": "/dist/js/chat-js9.b9bd11de.js",
+        "src": "/dist/js/chat-js9.bff80f40.js",
         "files": [
           "/js/sessionManager.js",
           "/js/feedback.js",
@@ -161,7 +161,7 @@
     ],
     "js": [
       {
-        "src": "/dist/js/admin-js0.ad112fea.js",
+        "src": "/dist/js/admin-js0.6b4b1db5.js",
         "files": [
           "/js/analyticsCharts.js",
           "/js/admin-analytics.js",
@@ -176,6 +176,7 @@
           "/js/teacher-transcripts.js",
           "/js/admin-transcript-flags.js",
           "/js/admin-bulk-email.js",
+          "/js/class-editor.js",
           "/js/admin-manage-classes.js",
           "/js/guided-tour.js?v=20260728",
           "/js/sessionManager.js"
@@ -212,7 +213,7 @@
         ]
       },
       {
-        "src": "/dist/js/parent-js1.6df916cb.js",
+        "src": "/dist/js/parent-js1.77ed27ee.js",
         "files": [
           "/js/analyticsCharts.js",
           "/js/parent-analytics.js",
@@ -286,7 +287,7 @@
         ]
       },
       {
-        "src": "/dist/js/teacher-js2.fc98644d.js",
+        "src": "/dist/js/teacher-js2.5f579b82.js",
         "files": [
           "/js/idle-dialog.js",
           "/js/auto-logout.js",
@@ -297,6 +298,7 @@
           "/js/teacher-home.js",
           "/js/test-prep-report.js",
           "/js/teacher-testprep.js",
+          "/js/class-editor.js",
           "/js/teacher-dashboard.js?v=2.3",
           "/js/teacher-transcripts.js",
           "/js/teacher-curriculum.js",

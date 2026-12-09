@@ -34,6 +34,7 @@
 'use strict';
 
 const { parseLine } = require('./checkWorkSteps');
+const { answersArithmetic, isPosable, isBareValue } = require('./boardValue');
 
 const SAMPLE_POINTS = [-3.7, -1.3, 0.6, 1.9, 2.8, 4.1, 6.3];
 const REL_TOL = 1e-6;
@@ -122,17 +123,152 @@ function isUnsolvedEquation(tex) {
  * really is (dropped outright when the batch already carries that line). Pure;
  * returns { commands, demoted }.
  */
-function demoteNonAnswerVerifies(commands) {
+function demoteNonAnswerVerifies(commands, problemTex = null) {
   const list = Array.isArray(commands) ? commands : [];
   const out = [];
   const demoted = [];
+  let focus = problemTex || null;
   for (const c of list) {
-    if (!c || c.action !== 'verify' || !isUnsolvedEquation(c.tex)) { out.push(c); continue; }
+    if (c && c.action === 'pose' && c.tex) focus = c.tex;
+    // …and a VALUE that is not the value of the arithmetic problem in focus is
+    // not its answer either: "2/2" (the student's reply to a side question)
+    // closed 5/6 + 1/4 as Solved (owner's phone, 2026-11-28).
+    const wrongValue = c && c.action === 'verify' && focus && answersArithmetic(c.tex, focus) === false;
+    if (!c || c.action !== 'verify' || !(isUnsolvedEquation(c.tex) || wrongValue)) { out.push(c); continue; }
     demoted.push(c);
     const dup = list.some(o => o && o.action === 'resolve' && normLine(o.tex) === normLine(c.tex));
     if (!dup) out.push({ action: 'resolve', tex: c.tex });
   }
   return { commands: out, demoted };
+}
+
+// ── The answer line ─────────────────────────────────────────────────────────
+// "x = 6" / "6 = x": a bare variable against a number. Returns the number, or
+// null for anything else (a line of work, a two-variable relation, prose).
+function answerValue(tex) {
+  const eq = oneVarEquation(tex);
+  if (!eq) return null;
+  const sides = eq.line.text.split('=').map(s => s.trim());
+  if (sides.length !== 2) return null;
+  const bare = sides.findIndex(s => /^[a-z]$/i.test(s));
+  if (bare === -1) return null;
+  if (/[a-z]/i.test(sides[1 - bare].replace(/\\[a-z]+/gi, ''))) return null;   // the other side is a number
+  const r0 = residualAt(eq, 0);
+  const r1 = residualAt(eq, 1);
+  if (r0 === null || r1 === null || Math.abs(r1 - r0) < 1e-12) return null;
+  const root = -r0 / (r1 - r0);
+  return Number.isFinite(root) ? root : null;
+}
+
+// One root only. A quadratic is not finished by one of its roots.
+function isLinearEquation(eq) {
+  const pts = [-2, -1, 0, 1, 2.5].map(x => residualAt(eq, x));
+  if (pts.some(y => y === null)) return false;
+  const slope = pts[1] - pts[0];
+  if (Math.abs(slope) < 1e-12) return false;
+  return close(pts[2] - pts[1], slope) && close(pts[3] - pts[2], slope) && close((pts[4] - pts[3]) / 1.5, slope);
+}
+
+/**
+ * Is `answerTex` ("x = 6") THE answer to `problemTex`? True only for a
+ * one-root (linear) problem in the same variable that the value satisfies.
+ * Decided by the math, never by wording or by who wrote the line.
+ */
+function answersProblem(answerTex, problemTex) {
+  // An ARITHMETIC problem ("5/6 + 1/4") is answered by its value ("13/12"),
+  // compared exactly. null = not that kind of problem; fall through.
+  const arithmetic = answersArithmetic(answerTex, problemTex);
+  if (arithmetic !== null) return arithmetic;
+  const value = answerValue(answerTex);
+  if (value === null) return false;
+  const a = oneVarEquation(answerTex);
+  const p = oneVarEquation(problemTex);
+  if (!a || !p || a.v !== p.v || !isLinearEquation(p)) return false;
+  if (answerValue(problemTex) !== null) return false;          // "x = 6" is not a problem
+  const y = residualAt(p, value);
+  return y !== null && Math.abs(y) <= 1e-6 * Math.max(1, Math.abs(value));
+}
+
+/**
+ * THE ANSWER CLOSES THE CARD, WHATEVER IT WAS CALLED. A card counts as solved
+ * only if it holds a `verify` (the client's "Solved" / "Not finished yet", the
+ * ledger's `solved`, the pin dropping). The model often sends the student's
+ * correct last line as a plain `resolve` — and once the guard let stated
+ * answers through as lines, every such problem was sealed "Not finished yet"
+ * with its answer sitting on it (owner's preview session, 2026-11-25). The
+ * mirror of demoteNonAnswerVerifies: a resolve that IS the answer to the
+ * problem in focus becomes the verify it is. Wrong answers do not satisfy the
+ * problem and stay lines.
+ */
+function promoteAnswerResolves(commands, problemTex) {
+  const list = Array.isArray(commands) ? commands : [];
+  let focus = problemTex || null;
+  const out = [];
+  const promoted = [];
+  for (const c of list) {
+    if (c && c.action === 'pose' && c.tex) focus = c.tex;
+    if (!c || c.action !== 'resolve' || !focus || !answersProblem(c.tex, focus)) { out.push(c); continue; }
+    promoted.push(c);
+    const dup = list.some(o => o && o.action === 'verify' && normLine(o.tex) === normLine(c.tex));
+    if (!dup) out.push(Object.assign({}, c, { action: 'verify' }));
+  }
+  return { commands: out, promoted };
+}
+
+/**
+ * THE ANSWER IS NEVER THE NEXT PROBLEM. After a verify the pin is gone, so the
+ * synthesizer's empty-board branch poses the next single equation anyone
+ * writes — and the next thing anyone writes is the tutor confirming "x = 6".
+ * The card then showed the ANSWER under the word PROBLEM (same session).
+ * foldRestatedPoses does not catch it: once a card is solved it folds only an
+ * identical residual, and x = 6 is 4x = 24 scaled.
+ *
+ * A pose that is the answer to the problem in focus (the open card, the pin,
+ * or the problem just completed) is dropped with the `clear` paired in front
+ * of it. It is NOT turned into a verify: a pose skips the pedagogy guard, so
+ * that would let an answer the tutor said — and the student did not — onto
+ * the card. The student's own answer arrives as a resolve/verify, through
+ * the guard, and promoteAnswerResolves closes the card from there.
+ */
+function dropAnswerPoses(commands, { ledger = null, pinTex = null } = {}) {
+  const list = Array.isArray(commands) ? commands : [];
+  if (!list.some(c => c && c.action === 'pose')) return { commands: list, dropped: [] };
+  const cur = ledger && ledger.current && ledger.current.problemTex ? ledger.current : null;
+  const done = ledger && Array.isArray(ledger.completed) && ledger.completed.length
+    ? ledger.completed[ledger.completed.length - 1] : null;
+  const problems = [cur && cur.problemTex, pinTex, done && done.problemTex].filter(Boolean);
+
+  const kept = [];
+  const dropped = [];
+  for (const c of list) {
+    const hit = c && c.action === 'pose' && c.tex && problems.find(pb => answersProblem(c.tex, pb));
+    if (!hit) { kept.push(c); continue; }
+    dropped.push(c);
+    const prev = kept[kept.length - 1];
+    if (prev && prev.action === 'clear') dropped.push(kept.pop());
+  }
+  return { commands: kept, dropped };
+}
+
+/**
+ * A VALUE IS NOT A PROBLEM (boardValue.js has the why). The last line of
+ * defence for every pose source — the model's own card, the synthesizer, the
+ * two backfills: a pose of a lone number, fraction or variable is dropped
+ * unless the words of the turn ask for something to be done to one value
+ * ("simplify 12/18"). Its `clear` goes with it, so the card in focus stays.
+ */
+function dropValuePoses(commands, { message = '', tutorText = '' } = {}) {
+  const list = Array.isArray(commands) ? commands : [];
+  const words = `${message || ''}\n${tutorText || ''}`;
+  const kept = [];
+  const dropped = [];
+  for (const c of list) {
+    if (!c || c.action !== 'pose' || !c.tex || isPosable(c.tex, words)) { kept.push(c); continue; }
+    dropped.push(c);
+    const prev = kept[kept.length - 1];
+    if (prev && prev.action === 'clear') dropped.push(kept.pop());
+  }
+  return { commands: kept, dropped };
 }
 
 // The problem in focus is ledger.current: it survives a verify (the pin does
@@ -214,10 +350,13 @@ function scaffoldBlankIsGiven(scaffoldTex, problemTex, isWholeBlank) {
   return givens.some(g => residualRatio(problemTex, lb ? `${g} = ${shown}` : `${shown} = ${g}`) !== null);
 }
 
-module.exports = {
+module.exports = { dropValuePoses, isBareValue,
   residualRatio,
   isUnsolvedEquation,
   demoteNonAnswerVerifies,
+  promoteAnswerResolves,
+  dropAnswerPoses,
+  answersProblem,
   foldRestatedPoses,
   scaffoldBlankIsGiven,
   _isRestatement: isRestatement,

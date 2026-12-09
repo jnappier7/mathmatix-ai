@@ -47,10 +47,20 @@ test('ranks are 1..n in board order, and staff holding student are excluded', as
   await make({ firstName: 'Pat', role: 'parent', roles: ['student', 'parent'], level: 5, xp: 400 });
   await make({ firstName: 'Demo', role: 'student', roles: ['student'], level: 99, xp: 99999, isDemo: true });
 
-  viewer = { _id: new mongoose.Types.ObjectId(), role: 'student', roles: ['student'], teacherId: null };
+  // An admin sees the real names, which is what lets this test read the order.
+  viewer = { _id: new mongoose.Types.ObjectId(), role: 'admin', roles: ['admin'] };
   const res = await supertest(app).get('/api/leaderboard');
   expect(res.status).toBe(200);
   expect(res.body.map(r => [r.rank, r.name])).toEqual([
     [1, 'Cal X.'], [2, 'Ben X.'], [3, 'Ava X.'], [4, 'Pat X.'],
   ]);
+
+  // A student with no class gets the same board in the same order — and
+  // nobody else's name (site audit 2026-12-06: "Donald G. leads with 651 XP"
+  // on a stranger's first screen).
+  viewer = { _id: new mongoose.Types.ObjectId(), role: 'student', roles: ['student'], teacherId: null };
+  const anon = await supertest(app).get('/api/leaderboard');
+  expect(anon.body.map(r => r.rank)).toEqual([1, 2, 3, 4]);
+  expect(anon.body.map(r => r.xp)).toEqual(res.body.map(r => r.xp));
+  expect(JSON.stringify(anon.body)).not.toMatch(/\b(Cal|Ben|Ava|Pat) X\./);
 });

@@ -264,10 +264,18 @@ router.post('/', ensureNotAuthenticated, signupValidation, handleValidationError
                         ...(m.tutorId ? { tutorId: m.tutorId } : {}),
                     })),
                     lastActivity: new Date(),
+                    carriedFromPreview: true,
                 });
                 // Both resolution paths: some surfaces read the user's pointer,
                 // others take the most recent active conversation.
                 newUser.activeConversationId = conversation._id;
+                // They arrive mid-problem. The get-to-know-you flow
+                // (/api/rapport/respond) answers a new account's first messages
+                // INSTEAD of the tutor and ends in a placement pitch, so the
+                // student's next step on their equation was met with small talk
+                // and "what would you like to work on?". Straight to the tutor.
+                newUser.learningProfile = newUser.learningProfile || {};
+                newUser.learningProfile.rapportBuildingComplete = true;
                 await newUser.save();
                 // Consumed — a second signup in this browser must not re-import it.
                 if (req.session) {

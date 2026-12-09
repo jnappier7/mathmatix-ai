@@ -368,8 +368,12 @@ export function showTutorUnlockCelebration(tutorIds) {
  * Shows toast notifications for completed quests/challenges and refreshes sidebar.
  *
  * @param {Object} gamification - { questsCompleted: [], challengesCompleted: [], xpAwarded: number }
+ * @param {number} [coinBalance] - the server's coin balance AFTER this turn.
+ *   Without it the celebration adds this turn's coins to whatever the counter
+ *   shows, and the counter may already show the new balance — the quest's
+ *   coins were then counted twice on screen.
  */
-export function processGamificationEvents(gamification) {
+export function processGamificationEvents(gamification, coinBalance) {
     if (!gamification) return;
 
     // QA P2: surface the COIN reward, not just XP — quests/challenges are a
@@ -406,7 +410,8 @@ export function processGamificationEvents(gamification) {
 
     if (coinsThisTurn > 0 && typeof window.showCoinReward === 'function') {
         // Slight delay so it lands with the toast, not on top of the send action.
-        setTimeout(() => window.showCoinReward(coinsThisTurn), 400);
+        const total = Number.isFinite(coinBalance) ? coinBalance : undefined;
+        setTimeout(() => window.showCoinReward(coinsThisTurn, undefined, total), 400);
     }
 
     // Refresh quest/challenge display in sidebar

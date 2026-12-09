@@ -149,8 +149,8 @@ function buildSheetCheckSuffix(problems) {
                 // an unsure reading is confirmed with the student, not graded.
                 const readAs = p.readAs ? ` I read the problem as "${p.readAs}".` : '';
                 const ask = p.reading === 'unconfirmed' || (p.evidence || []).includes('reading:unconfirmed')
-                    ? ' The handwriting may have been misread: tell them what you read and ask them to confirm it before judging.'
-                    : " Read it yourself; if you can't tell, ask about it — never assert an error.";
+                    ? ' The handwriting may have been misread: quote exactly what you read for their answer and ask them to confirm THAT, before judging.'
+                    : " The reading is clear but the check did not settle it. Say so plainly, name the ONE thing you would need to settle it (the figure's labels, a missing step, which theorem they used), and ask for that — not a bare \"did I read this right?\". Never assert an error.";
                 return `- #${p.label}: COULD NOT VERIFY${ans}.${readAs}${ask}`;
             }
         }
@@ -160,7 +160,7 @@ function buildSheetCheckSuffix(problems) {
     return `\n\n[CHECK MY WORK — WHOLE SHEET, INDEPENDENTLY CHECKED: The student asked you to check their completed sheet. Give feedback on EVERY problem below, in this order — do not stop after the first one, and do NOT ask which problem they want to start with. Checking their work and saying what is right or wrong is NOT giving answers.
 ${lines.join('\n')}
 Verified: ${correct} of ${attempted.length} attempted problems correct.
-FORMAT: open with a one-line overall summary. Then one short line per problem, labeled by its number: ✅ for correct with a few specific words of praise; 🔍 for a verified error — name the exact step and ask ONE pointed question that leads them to the fix; ❓ for could-not-verify. Close by inviting them to rework the 🔍 problems and send them back. Keep each line to one or two sentences.
+FORMAT: open with a one-line summary that gives the three counts — how many are correct, how many need another look, how many you could not check — and they must match the lines below. Then one short line per problem, labeled by its number, and EVERY line starts with its verdict so the student never has to infer it: ✅ "Correct" with a few specific words on what they did right (for a multi-part answer, name each value they found); 🔍 "Check this one" for a verified error — name the exact step and ask ONE pointed question that leads them to the fix; ❓ "Couldn't check" — say what you read and the one specific thing you need. Close by inviting them to rework the 🔍 problems and send them back. Keep each line to one or two sentences.
 RULES: never state the corrected value or final answer for a 🔍 problem; never solve a blank problem; do NOT invent a mistake on a verified-correct problem.]`;
 }
 
@@ -203,7 +203,7 @@ const conditionalValidation = (req, res, next) => {
     }
 };
 
-const PRIMARY_CHAT_MODEL = "gpt-4o-mini"; // Fast, cost-effective teaching model (GPT-4o-mini)
+const PRIMARY_CHAT_MODEL = process.env.TUTOR_MODEL || 'gpt-4o-mini'; // the tutor model — same knob as pipeline/generate.js
 const MAX_MESSAGE_LENGTH = 2000;
 
 // Validate an IANA timezone string by asking Intl whether it can format
@@ -1357,6 +1357,17 @@ async function runStudentTurn(req, res) {
             };
         }
 
+        // Carried over from the homepage preview: tell the tutor the problem is
+        // already on the page. Without this the signed-in tutor asked a new
+        // student to retype an equation sitting directly above its own reply.
+        if (activeConversation.carriedFromPreview && !conversationContextForPrompt?.courseSession) {
+            conversationContextForPrompt = conversationContextForPrompt || {};
+            const previewTutorId = (activeConversation.messages.find(m => m.role === 'assistant' && m.tutorId) || {}).tutorId;
+            conversationContextForPrompt.carriedPreview = {
+                previousTutorName: (previewTutorId && TUTOR_CONFIG[previewTutorId] && TUTOR_CONFIG[previewTutorId].name) || null,
+            };
+        }
+
         // Inject few-shot examples for new conversations to teach visual command usage
         formattedMessagesForLLM = injectFewShotExamples(formattedMessagesForLLM);
 
@@ -1590,6 +1601,23 @@ async function runStudentTurn(req, res) {
                             key: require('../utils/actReview').keyForms(miss),
                             transferOwed: Array.isArray(miss.transferIds) && miss.transferIds.length > 0,
                         };
+                        // Did the student just name the key, or name it on an
+                        // earlier turn of this question? Remembered on the
+                        // queue item, so "next question" two turns later still
+                        // moves them on (reviewShouldAdvance).
+                        actReviewMiss.namedNow = require('../utils/pipeline/decide').namesKey(message, actReviewMiss.key);
+                        actReviewMiss.keyNamed = !!miss.keyNamed || actReviewMiss.namedNow;
+                        if (actReviewMiss.namedNow && !miss.keyNamed && user.activeCourseSessionId) {
+                            miss.keyNamed = true;
+                            try {
+                                await require('../models/courseSession').updateOne(
+                                    { _id: user.activeCourseSessionId, 'bootcamp.phase': 'review' },
+                                    { $set: { [`bootcamp.queue.${bc.index || 0}.keyNamed`]: true } }
+                                );
+                            } catch (kErr) {
+                                logger.warn('ACT review: could not record the named key', { error: kErr.message });
+                            }
+                        }
                     }
                     // Transfer practice: the queue stores only problemIds, so the
                     // fresh items' text and answers are resolved HERE, server-side.
@@ -2190,7 +2218,12 @@ async function runStudentTurn(req, res) {
         // NOT in courseAdapter, whose absence here is exactly why the old scaffold
         // never advanced. When the queue is worked down, flip to reassess so the
         // client offers a fresh (no-repeat) re-test.
-        if (pipelineResult.reviewNext && user.activeCourseSessionId &&
+        // The tag is not the only key: a student who has named the stored
+        // answer advances whether or not the model remembered it.
+        const reviewForced = !pipelineResult.reviewNext
+            && require('../utils/pipeline/decide').reviewShouldAdvance(actReviewMiss, message, pipelineResult);
+        if (reviewForced) logger.info('ACT review: advancing without <REVIEW_NEXT> — the student named the key', { userId });
+        if ((pipelineResult.reviewNext || reviewForced) && user.activeCourseSessionId &&
             conversationContextForPrompt?.courseSession?.bootcamp?.phase === 'review') {
             try {
                 const CourseSessionModel = require('../models/courseSession');
@@ -3310,6 +3343,8 @@ async function handleGreetingRequest(req, res, userId) {
                     role: m.role,
                     content: m.content,
                     timestamp: m.timestamp || null,
+                    // Who wrote it, so the page shows that tutor's face.
+                    tutorId: m.role === 'assistant' ? (m.tutorId || null) : null,
                     workCheckId: m.workCheckId || null,
                     // Servable refs only — continuity payload stays server-side.
                     ...(Array.isArray(m.attachments) && m.attachments.length > 0
@@ -3391,9 +3426,15 @@ async function handleGreetingRequest(req, res, userId) {
         const selectedTutorKey = user.selectedTutorId && TUTOR_CONFIG[user.selectedTutorId] ? user.selectedTutorId : "default";
         const currentTutor = TUTOR_CONFIG[selectedTutorKey];
 
-        // Get temporal context (EST/EDT)
+        // Temporal context in the STUDENT's timezone: what the browser sends
+        // with the greeting, else the one saved from an earlier turn, else
+        // Eastern. It was Eastern for everyone, so a student elsewhere was
+        // told about their "night" at 8 in the morning.
         const now = new Date();
-        const estTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+        const greetingTz = isValidIanaTimezone(req.body?.timezone) ? req.body.timezone
+            : isValidIanaTimezone(user.timezone) ? user.timezone
+            : 'America/New_York';
+        const estTime = new Date(now.toLocaleString('en-US', { timeZone: greetingTz }));
         const hour = estTime.getHours();
         const dayOfWeek = estTime.getDay();
         const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -4191,8 +4232,13 @@ module.exports.isInProgressSession = isInProgressSession;
 // Exported so POST /api/student-moves can delegate a normalized tile move
 // through the SAME lock + pipeline (see docs/BOARD_STUDENT_MOVES_INTEGRATION.md).
 module.exports.runStudentTurn = runStudentTurn;
+// …and so the tile-mat report (POST /api/student-moves/tiles) can write the
+// board ledger without racing a turn that is rewriting it.
+module.exports.acquireUserLock = acquireUserLock;
 // Exported for unit testing the parent's language directive, which is otherwise
 // only observable by reading the model's reply.
 // Re-exported for the existing parent-chat prompt tests; the builder lives in
 // utils/parentConferencePrompt.js.
 module.exports.generateParentTeacherPrompt = generateParentTeacherPrompt;module.exports.debugPipelinePayload = debugPipelinePayload;
+
+module.exports.buildCheckWorkSuffix = buildCheckWorkSuffix; // exported for tests

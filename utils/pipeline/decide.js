@@ -207,7 +207,7 @@ function decide(observation, diagnosis, context = {}) {
 function applyVisualDirective(decision, observation, context) {
   const ledger = context.conversation?.boardLedger;
   const steps = Array.isArray(ledger?.current?.steps) ? ledger.current.steps : [];
-  const VISUAL_ACTIONS = new Set(['graph', 'image', 'diagram', 'model']);
+  const VISUAL_ACTIONS = new Set(['graph', 'image', 'diagram', 'model', 'tiles']);
 
   const directive = buildVisualDirective({
     action: decision.action,
@@ -224,11 +224,32 @@ function applyVisualDirective(decision, observation, context) {
       .filter((m) => m && m.role === 'assistant').slice(-2)
       .some((m) => hasInlineVisual(m.content)),
     recentWrongCount: observation?.streaks?.recentWrongCount || 0,
+    // The landing-page preview draws a subset (routes/trialChat.js TRIAL_DRAWABLE).
+    drawable: context.drawableVisuals || null,
   });
+  // A picture is a TOOL for reaching the turn's goal, never the goal (owner, 2026-11-22:
+  // "Trying to mimic a human tutor. A picture shouldn't be required, but a tool to reach a
+  // goal"). Two earlier passes here made it mandatory on a repeat miss — stood the verbal
+  // alternative down, then moved the ask to the front — and the live tutor ignored both,
+  // because the turn's actual goal ("do not explain it the same way again") was never what
+  // it was told. That goal now lives in CHANGE_THE_APPROACH; this only adds the offer.
   if (directive) decision.directives.push(directive);
 }
 
 // ── Teaching moves shared by several branches ──
+
+// A second wrong answer means the EXPLANATION failed, not the student. The one move that
+// cannot work is the one the tutor has already made — and it is the move a model makes by
+// default, because the conversation above is two copies of it (live eval 2026-11-22:
+// "you had 3/6 + 2/6, what is 3 + 2?" for the third time, 15 replies in 15). So the goal is
+// stated as the goal, with the ways a human tutor reaches it as OPTIONS. Which one is the
+// tutor's call; a picture is one of four, not a requirement.
+const CHANGE_THE_APPROACH = [
+  'ADAPTATION: This is the 2nd wrong answer. Your previous guidance didn\'t land — so the explanation is what has to change, not the volume.',
+  'THE ONE THING YOU MAY NOT DO: explain it the way you already did. Do not restate the same procedure, re-ask the same step, or walk the same lines in smaller pieces. Read your own last message — whatever it did, do something else.',
+  'Come at it a DIFFERENT way, the way a human tutor does when the first explanation has not worked. Pick ONE: (a) test THEIR answer against common sense ("you got 2/5 — is that more or less than the 1/2 you started with? can adding make it smaller?"); (b) a concrete everyday version (pizza slices, money, measuring cups); (c) a picture or model, if seeing it would help; (d) a simpler parallel case with friendlier numbers, then back to theirs. Then ask ONE question from inside that new way.',
+  'Let THEM see the contradiction. Do not hand them the correction.',
+];
 
 // "I don't know" asks for instruction. Teach the one missing idea, then hand
 // over ONE step — never the same question again in smaller words.
@@ -254,10 +275,14 @@ const OWN_IT_WITHOUT_ANSWERING =
 // division nobody did, then sent the student to the one step they got right.
 // So: name the bad line as the wrong one, praise only a line diagnose checked,
 // and give no quotable praise sentence to copy.
-function firstWrongStepDirective(diagnosis) {
+function firstWrongStepDirective(diagnosis, opts = {}) {
   const d = diagnosis && diagnosis.derivation;
   const bad = d && d.firstBadStep;
-  const tail = ' Ask about that ONE move. Do not fix it for them, and do not go on to the final answer.';
+  // On a repeat miss the tutor has ALREADY asked about that move, so the diagnosis stays and
+  // the instruction to ask about it again does not.
+  const tail = opts.repeat
+    ? ' That is your DIAGNOSIS — what they are missing. You have already asked about that move once; how you get at it THIS time is set by the directives below. Do not fix it for them, and do not go on to the final answer.'
+    : ' Ask about that ONE move. Do not fix it for them, and do not go on to the final answer.';
   const noFakePraise = ' Be specific: never generic praise ("good try"), and never praise a step they did not take.';
   if (bad) {
     const badLine = String(bad).slice(0, 120);
@@ -372,13 +397,74 @@ function flatAnswer(s) {
 }
 const ANSWER_LEAD_RX = /^(?:(?:so|ok(?:ay)?|oh|i think|i got|it'?s|it is|its|the answer is|answer is|answer:?|my answer is|that'?s|that would be|option|choice|letter)[\s,:]*)+/i;
 
+// The key inside a sentence. A whole-message match (below) was the only form
+// recognised, so "its 4/5 because sin is opposite over hypotenuse" named
+// nothing: the reply that confirmed it was rewritten as a leaked key, and the
+// student was asked for an answer they had already given, turn after turn
+// (site audit, 2026-12-06 — ten turns on one question, 0 of 10 reviewed).
+// Kept narrow: the key must be CLAIMED (after "=", "is", "its", "got" …), and
+// no other choice may be claimed in the same message.
+const CLAIM_CUE = '(?:=|\\b(?:is|it\'?s|its|was|be|equals?|gets?|got|answer:?|pick|picked|choose|chose|went with|go with|going with|so|to)\\s)\\s*';
+const escapeRx = (c) => c.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
+function tidyAnswerText(s) {
+  return String(s || '')
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/\\[()[\]]|\$|\*\*/g, '');
+}
+function claimsText(body, choiceText) {
+  const chars = tidyAnswerText(choiceText).replace(/\s+/g, '').split('');
+  if (!chars.length) return false;
+  const src = chars.map(escapeRx).join('\\s*');
+  return new RegExp(`${CLAIM_CUE}${src}(?![\\w/^(]|\\.\\d)`, 'i').test(body);
+}
+function claimedLetters(body) {
+  const out = new Set();
+  // "choice C", "option (c)", "letter c" — any case.
+  for (const m of body.matchAll(/\b(?:choice|option|letter)\s*\(?([a-k])\)?(?![\w'])/gi)) out.add(m[1].toUpperCase());
+  // "the answer is C", "its C", "I pick C" — capital only: a lowercase "a" is an article.
+  for (const m of body.matchAll(/\b(?:answer\s+is|answer:|it's|its|it\s+is|pick|picked|choose|chose|go\s+with|going\s+with|went\s+with)\s+\(?([A-K])\)?(?![\w'])/g)) out.add(m[1]);
+  return out;
+}
+
 /** Did the student just name the stored key — by letter or by the choice? */
 function namesKey(text, key) {
   if (!text || !key) return false;
   const body = String(text).trim().replace(ANSWER_LEAD_RX, '').trim();
   const letter = body.replace(/^\(|[).!?]+$/g, '').trim();
-  if (/^[a-k]$/i.test(letter) && key.letters.some((l) => l && l.toUpperCase() === letter.toUpperCase())) return true;
-  return !!key.text && flatAnswer(body) === flatAnswer(key.text);
+  const keyLetters = (key.letters || []).filter(Boolean).map((l) => String(l).toUpperCase());
+  if (/^[a-k]$/i.test(letter)) return keyLetters.includes(letter.toUpperCase());
+  if (!!key.text && flatAnswer(body) === flatAnswer(key.text)) return true;
+
+  // In a sentence.
+  const said = tidyAnswerText(text);
+  const letters = claimedLetters(said);
+  const others = Array.isArray(key.others) ? key.others : [];
+  if ([...letters].some((l) => !keyLetters.includes(l))) return false;
+  if (others.some((o) => claimsText(said, o))) return false;
+  if (letters.size) return true;
+  return !!key.text && claimsText(said, key.text);
+}
+
+/** "next question", "move on", "ready" — the student asking for the next miss. */
+function asksToMoveOn(text) {
+  const t = String(text || '').trim();
+  return (t.length <= 40 && NEXT_ASK_RX.test(t)) || MOVE_ON_RX.test(t);
+}
+
+/**
+ * Should the queue move on this turn even though the tutor emitted no
+ * <REVIEW_NEXT>? The tag is the tutor's judgement and still works; this is the
+ * floor under it, decided from what the STUDENT did:
+ *   - they named the key this turn and no transfer practice is owed; or
+ *   - they named the key earlier on this question (miss.keyNamed, stored on
+ *     the queue item) and are now asking for the next one.
+ * Never while the tutor is disputing the key.
+ */
+function reviewShouldAdvance(miss, message, result) {
+  if (!miss || !miss.key || miss.hasPrompt === false) return false;
+  if (result && result.keyDispute) return false;
+  if (miss.namedNow && !miss.transferOwed) return true;
+  return !!miss.keyNamed && !miss.namedNow && asksToMoveOn(message);
 }
 
 const NEXT_ASK_RX = /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|ready|next|let'?s (?:go|do it|keep going)|another|go(?: ahead)?|sounds good|i'?m ready)\b[^?]{0,30}$/i;
@@ -416,15 +502,15 @@ function reviewSolvedDirective(miss, observation, context) {
     return `REVIEW QUESTION SOLVED — the student just gave ${label}, the stored key. Once your own derivation agrees, confirm it plainly in a sentence or two and name the move that cracked it. ${advance} Do NOT ask whether they want another problem, and do NOT write a new question yourself.`;
   }
 
-  if ((text.length <= 40 && NEXT_ASK_RX.test(text)) || MOVE_ON_RX.test(text)) {
+  if (asksToMoveOn(text)) {
     const prev = lastAssistantText(context);
     const letterHit = key.letters.some((l) => new RegExp(`\\b(?:option|choice|answer(?: is)?)\\s*\\(?${l}\\b`, 'i').test(prev));
     // Choice TEXT alone is too loose when there are letters — "(x+2)(x−5),
     // correct!" contains "x−5" one step before the student has picked C. A
     // grid-in has no letter, so there the confirmed value is all we have.
     const textHit = !key.letters.length && !!key.text && flatAnswer(prev).includes(flatAnswer(key.text));
-    if (letterHit || (textHit && /\b(?:right|correct|exactly|got it|nailed|yes)\b/i.test(prev))) {
-      return `REVIEW QUESTION ALREADY SOLVED — your last reply confirmed ${label} and the student is asking to move on. ${advance} Do NOT invent a practice question, do NOT re-pose the one they just finished, and do NOT ask them to walk through or explain it again — it is DONE; the generic "work one step at a time" guidance below does not apply to it.`;
+    if (miss.keyNamed || letterHit || (textHit && /\b(?:right|correct|exactly|got it|nailed|yes)\b/i.test(prev))) {
+      return `REVIEW QUESTION ALREADY SOLVED — ${miss.keyNamed ? `the student already gave ${label}, the stored key,` : `your last reply confirmed ${label}`} and the student is asking to move on. ${advance} Do NOT invent a practice question, do NOT re-pose the one they just finished, and do NOT ask them to walk through or explain it again — it is DONE; the generic "work one step at a time" guidance below does not apply to it.`;
     }
   }
   return null;
@@ -754,8 +840,14 @@ function decideCore(observation, diagnosis, context) {
   // any give-up turn still decided exit_ramp (eval-harness finding,
   // 2026-07-29). Unverifiable attempts keep the streak behavior — with no
   // verdict, the parallel-problem ramp is still the right support.
+  //
+  // Shown work counts the same. A graded derivation arrives as general_math
+  // (no single answer to extract), so it missed this guard: a student who had
+  // asked for the answer a few turns back, then factored the quadratic and
+  // gave both roots, was routed to "work a PARALLEL problem" on the turn they
+  // solved their own (replay of the owner session, 2026-11-25).
   const gradedAttemptThisTurn =
-    msgType === MESSAGE_TYPES.ANSWER_ATTEMPT &&
+    (msgType === MESSAGE_TYPES.ANSWER_ATTEMPT || diagnosis?.isTransformation === true) &&
     (diagnosis?.isCorrect === true || diagnosis?.isCorrect === false);
 
   if (msgType === MESSAGE_TYPES.GIVE_UP || (streaks.giveUpCount >= 1 && !gradedAttemptThisTurn)) {
@@ -1159,12 +1251,12 @@ function decideCore(observation, diagnosis, context) {
         // ── Second wrong: guide differently than the first time ──
         decision.action = ACTIONS.GUIDE_INCORRECT;
         decision.scaffoldLevel = 4;
+        // Read by generate.js: the closing line of the action prompt must not send the
+        // tutor back to "ask about that one move" — that is the move that already failed.
+        decision.repeatMiss = true;
         decision.directives.push(
-          firstWrongStepDirective(diagnosis),
-          'ADAPTATION: This is the 2nd wrong answer. Your previous guidance didn\'t land.',
-          'Try a DIFFERENT angle: if you asked a conceptual question last time, try a concrete number check this time.',
-          'Example: "Let\'s test your answer — if x = [their answer], does the equation balance?"',
-          'Let THEM see the contradiction. Do not hand them the correction.'
+          firstWrongStepDirective(diagnosis, { repeat: true }),
+          ...CHANGE_THE_APPROACH
         );
       } else {
         decision.action = ACTIONS.GUIDE_INCORRECT;
@@ -1197,6 +1289,16 @@ function decideCore(observation, diagnosis, context) {
       // on a perfectly correct answer — the documented spiral into "WHY ARE YOU
       // ASKING ME ABOUT 9+3! Do you think I am a 2nd grader?".
       decision.action = ACTIONS.CONTINUE_CONVERSATION;
+      if (diagnosis.builtOnMiss) {
+        // See index.js "A right answer to a question built on a wrong one".
+        decision.directives.push(
+          `DO NOT CONFIRM THIS AS THE ANSWER. The student's PREVIOUS answer was checked and was NOT correct, and it was never corrected. "${observation.answer?.value}" follows from it: it fits your last question, but it was checked against the problem on the board and it is NOT that problem's answer.`,
+          `Their earlier answer was "${diagnosis.builtOnMiss.previousAnswer}". The mistake is THERE, not in this step. Check each value in it against the original problem yourself, find the one that is wrong, and ask about that ONE value — how they got it. Do not ask about a value that is right.`,
+          'Do not say this answer is correct, do not say the problem is solved, and do not move to a new problem. Do not give the right value either: they find it.',
+          'Own it briefly if your last question used their wrong value ("I carried a number forward I should have checked").'
+        );
+        return decision;
+      }
       decision.directives.push(
         'ANSWER VERIFICATION REQUIRED: Our math engine could not auto-verify this answer (the problem was hard to parse). Work the whole thing out YOURSELF before responding.',
         'If you determine it is correct: confirm briefly and move on. Do NOT ask the student to explain, justify, or re-derive a correct answer.',
@@ -1932,6 +2034,8 @@ module.exports = {
   initPhase,
   firstWrongStepDirective,
   namesKey,
+  asksToMoveOn,
+  reviewShouldAdvance,
   ACTIONS,
   INSTRUCTIONAL_MODES,
 };

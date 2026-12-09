@@ -604,7 +604,12 @@ function keyForms(miss) {
   // is the value itself.
   if (!miss.correctOption) return miss.correctAnswer ? { letters: [], text: String(miss.correctAnswer) } : null;
   const letters = [...new Set([miss.correctOption, shownLetter(miss, miss.correctOption)].filter(Boolean))];
-  return { letters, text: optionText(miss.options, miss.correctOption) || null };
+  const text = optionText(miss.options, miss.correctOption) || null;
+  // The other choices' text — so "is it 3/5 or 4/5?" is not read as naming the key.
+  const others = (Array.isArray(miss.options) ? miss.options : [])
+    .map((o) => (o && o.text != null ? String(o.text) : ''))
+    .filter((t) => t && t !== text);
+  return { letters, text, others };
 }
 
 function currentMiss(bootcamp) {

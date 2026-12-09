@@ -127,8 +127,17 @@ const VISUAL_TOPICS = [
     tool: '[DIAGRAM:parabola:...] or [FUNCTION_GRAPH:...] / [DERIVATIVE_GRAPH:...]',
   },
   {
-    rx: /\b(fractions?|numerators?|denominators?|mixed numbers?|percents?|percentages?|ratios?|proportions?)\b/i,
-    tool: '[FRACTION:...] bar/area model',
+    // …or a written numeric fraction. "which is bigger, 2/3 or 3/4?" and "is it 2/5?" never say
+    // the word, so neither matched and the ask fell back to "pick the tool that fits".
+    rx: /\b(fractions?|numerators?|denominators?|mixed numbers?|percents?|percentages?|ratios?|proportions?)\b|(?<![\w/.])\d{1,3}\s*\/\s*\d{1,3}(?![\w/.])/i,
+    // Spelled out, like the slope entry. As a bare "[FRACTION:...]" this was the one topic the
+    // nightly eval never saw drawn (0-1 of 5 on "which is bigger, 2/3 or 3/4?" every night from
+    // 2026-08 to 2026-11): the model was told to reach for a tag it had to go and look up, and
+    // explained common denominators in words instead.
+    // The limits are the renderer's (public/js/visualTokenParser.js FRACTION_LIMITS): outside them
+    // the tag draws nothing and the sentence about the bars stands alone. Pinned to that object
+    // by tests/unit/fractionComparisonBars.test.js.
+    tool: '[FRACTION:compare=2/3,3/4] — same-size bars side by side, with the fractions in play (comparing, or adding unlike parts; up to 6 fractions as N/D, denominators up to 20; a fraction over one whole like 5/4 draws as whole bars — at most 3 wholes, and then denominators up to 12; anything else draws NOTHING, so explain in words instead), or [FRACTION:numerator=V,denominator=V,type=bar] for one fraction',
   },
   // The three number-line pictures are different pictures. They used to share one entry that
   // pointed at [DIAGRAM:number_line], a static figure — so signed-number arithmetic never got
@@ -190,6 +199,10 @@ function matchTopic(text) {
  * @param {boolean} [input.recentInlineVisual] - the tutor drew an inline picture in one of
  *        its last two replies; asking again every turn turns a lesson into a slideshow
  * @param {number}  [input.recentWrongCount]
+ * @param {string[]} [input.drawable] - the ONLY picture tags this surface can draw (the
+ *        landing-page preview loads a subset). A topic whose pictures are all outside it
+ *        is not asked for: a tag that cannot be drawn is stripped, and the sentence that
+ *        points at it is left pointing at nothing. Absent = everything (the signed-in chat).
  * @returns {string|null} the directive, or null to stay quiet
  */
 function buildVisualDirective(input = {}) {
@@ -199,7 +212,12 @@ function buildVisualDirective(input = {}) {
   // Already drawn for this problem — refer to it, don't produce another.
   if (input.boardHasVisual) return null;
 
-  const topic = matchTopic(`${input.skillName || ''} ${input.studentText || ''}`);
+  const drawable = Array.isArray(input.drawable) && input.drawable.length ? new Set(input.drawable) : null;
+  let topic = matchTopic(`${input.skillName || ''} ${input.studentText || ''}`);
+  if (drawable && topic) {
+    const named = (topic.tool.match(/\[[A-Z_]+(?=[:\]])/g) || []).map((t) => t.slice(1));
+    if (!named.some((n) => drawable.has(n))) topic = null;
+  }
   const isMoment = VISUAL_MOMENTS.has(action);
   const struggling = (input.recentWrongCount || 0) >= 2;
 
@@ -219,11 +237,28 @@ function buildVisualDirective(input = {}) {
         ? 'Words have missed twice on this. Change the channel: show it.'
         : 'This topic is spatial by nature — a picture is the normal way to teach it, not a bonus.';
 
-  const how = topic
+  const only = drawable
+    ? ` On THIS page only these tags draw: ${[...drawable].map((n) => `[${n}:…]`).join(' ')}. Anything else will not appear, so never refer to a picture you did not draw with one of them.`
+    : '';
+  const how = (topic
     ? `Reach for: ${topic.tool}.`
-    : 'Pick the tool that fits — a graph, a labelled diagram, a number line, or an area/tile model.';
+    : drawable
+      ? 'Pick the picture that fits from the tags this page can draw.'
+      : 'Pick the tool that fits — a graph, a labelled diagram, a number line, or an area/tile model.') + only;
 
-  return `DRAW IT: ${why} ${how} Emit ONE visual this turn alongside your explanation, and then SAY something about it — point at the part that matters ("see how the line crosses at..."). A picture nobody talks about teaches nothing. Do NOT plot or diagram the student's own unsolved expression in a way that hands them the answer (a server-side gate will strip it); illustrate the IDEA, a simpler case, or a reference figure instead. The same goes for a number line: on the student's own problem draw where they START and the hops they have already made, never the hop that lands on their answer, and never shade the solution of an inequality they have not solved yet.`;
+  const guard = ` Do NOT plot or diagram the student's own unsolved expression in a way that hands them the answer (a server-side gate will strip it); illustrate the IDEA, a simpler case, or a reference figure instead. The same goes for a number line: on the student's own problem draw where they START and the hops they have already made, never the hop that lands on their answer, and never shade the solution of an inequality they have not solved yet.`;
+
+  // A picture is a tool for reaching the turn's goal, not the goal (owner, 2026-11-22). Only
+  // one case makes it the goal: the student asked to see it. On a repeat miss the goal is
+  // "do not explain it the same way again" (decide.js CHANGE_THE_APPROACH) and a picture is
+  // one of the ways there, so here it is OFFERED, with the tag ready to use, and never
+  // demanded. #1934 briefly said "the picture IS the explanation this turn" on these turns;
+  // that made the tool the requirement and is gone.
+  if (struggling && !asked) {
+    return `DRAW IT (if it helps): A picture is one good way to change the approach — your call, not a requirement. If you choose it: ${how} ONE visual, and SAY something about it — point at the part that matters. A picture nobody talks about teaches nothing.${guard}`;
+  }
+
+  return `DRAW IT: ${why} ${how} Emit ONE visual this turn alongside your explanation, and then SAY something about it — point at the part that matters ("see how the line crosses at..."). A picture nobody talks about teaches nothing.${guard}`;
 }
 
 module.exports = {

@@ -11,6 +11,7 @@
  */
 
 const { detectAnswerKeyResponse, detectWorkedSolution, detectAnswerAnnouncement } = require('../worksheetGuard');
+const { stripTemplateTokens } = require('./templateTokens');
 const { checkReadingLevel, buildSimplificationPrompt } = require('../readability');
 const { enforceVisualTeaching } = require('../visualCommandEnforcer');
 const { parseVisualTeaching } = require('../visualTeachingParser');
@@ -36,7 +37,7 @@ const {
   checkInvariant,
 } = require('./verificationState');
 
-const PRIMARY_CHAT_MODEL = 'gpt-4o-mini';
+const PRIMARY_CHAT_MODEL = process.env.TUTOR_MODEL || 'gpt-4o-mini'; // rewrites/simplifications follow the tutor model
 
 // Small, fast model for the assertion classifier. It reads only the tutor's own
 // output and answers one question, so it needs no persona, no history, and no
@@ -233,6 +234,8 @@ function reviewKeyToGuard(context, extracted) {
   if (!miss || !miss.key || miss.hasPrompt === false) return null;
   // A disputed key is reported to the student by design (VERIFY THE KEY).
   if (extracted && extracted.keyDispute) return null;
+  // Named on an earlier turn of this same question (stored on the queue item).
+  if (miss.keyNamed) return null;
   const said = [context.userMessage, ...(context.recentUserMessages || [])]
     .filter((m) => typeof m === 'string' && m);
   if (said.some((m) => namesKey(m, miss.key))) return null;
@@ -402,7 +405,8 @@ function extractSystemTags(responseText) {
     boardPoint: null,
   };
 
-  let text = responseText;
+  // A leaked chat-template token ("<|im_end|>") is never content.
+  let text = stripTemplateTokens(responseText);
 
   // Core behavior XP
   const cbMatch = text.match(/<CORE_BEHAVIOR_XP:(\d+),([^>]+)>/);
@@ -1700,6 +1704,10 @@ function normalizeLatex(text) {
     'SLOPE', 'PERCENT_BAR', 'PLACE_VALUE', 'RIGHT_TRIANGLE',
     'INEQUALITY', 'ALGEBRA_TILES', 'MULTI_REP',
     'DERIVATIVE_GRAPH', 'RATIONAL_GRAPH', 'VELOCITY_GRAPH',
+    // Missing until 2026-11-25: [SYSTEM_GRAPH:eqs="y=2x+1;y=-x+4"] came out as
+    // \[SYSTEM_GRAPH:…\] — display math to the client, and unreadable to the
+    // graph gate (its fn kept a trailing backslash, so nothing matched).
+    'SYSTEM_GRAPH', 'GRAPH_3D', 'REGULAR_POLYGON', 'CIRCLE_DIAGRAM', 'COUNTERS',
   ];
   // Params can nest one level of brackets (points=[-3,3], jumps=[(0,3,"+3")]).
   // A bare [^\]]+ stops at the first inner "]", protecting only a truncated

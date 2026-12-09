@@ -22,6 +22,40 @@ function randomInt(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
+const F = require('../utils/fractionDistractors');
+const LABELS = ['A', 'B', 'C', 'D'];
+
+/**
+ * Every generated item passes through here before it is saved.
+ *
+ * The four generators below draw numerators and denominators independently,
+ * so about half their items came out with an operand not in lowest terms
+ * ("6/4 × 4/15") or a whole number in disguise ("4/5 × 2/2"), and their
+ * "unsimplified" distractor was the RIGHT answer in another form. Rather than
+ * trust each generator, the finished item is checked: re-rolled if an operand
+ * is a whole number, rewritten to lowest terms otherwise, and given wrong
+ * answers that are real procedural errors (utils/fractionDistractors.js).
+ */
+function cleanItem(generate) {
+  for (let tries = 0; tries < 200; tries++) {
+    const item = generate();
+    const r = F.reduceOperands(item.content);
+    if (r.action === 'retire') continue;
+    if (r.action === 'rewrite') item.content = r.prompt;
+    const parsed = F.parseArithmetic(item.content);
+    const key = F.evaluate(parsed);
+    const wrong = key && key.n > 0 ? F.arithmeticDistractors(parsed) : null;
+    if (!wrong) continue;
+    const keyText = F.fractionText(key);
+    const order = [keyText, ...wrong].sort(() => Math.random() - 0.5);
+    item.answer = keyText;
+    item.options = order.map((text, i) => ({ label: LABELS[i], text }));
+    item.correctOption = LABELS[order.indexOf(keyText)];
+    return item;
+  }
+  throw new Error('could not generate a clean fraction item');
+}
+
 function generateFractionAddition(difficulty) {
   const level = difficulty < -0.5 ? 'easy' : difficulty < 0.5 ? 'medium' : 'hard';
 
@@ -283,7 +317,7 @@ async function generateProblems() {
     // Generate 30 addition problems (5 at each difficulty)
     for (const diff of difficulties) {
       for (let i = 0; i < 5; i++) {
-        problems.push(generateFractionAddition(diff));
+        problems.push(cleanItem(() => generateFractionAddition(diff)));
         await new Promise(resolve => setTimeout(resolve, 10)); // Small delay for unique IDs
       }
     }
@@ -291,7 +325,7 @@ async function generateProblems() {
     // Generate 30 subtraction problems
     for (const diff of difficulties) {
       for (let i = 0; i < 5; i++) {
-        problems.push(generateFractionSubtraction(diff));
+        problems.push(cleanItem(() => generateFractionSubtraction(diff)));
         await new Promise(resolve => setTimeout(resolve, 10));
       }
     }
@@ -299,7 +333,7 @@ async function generateProblems() {
     // Generate 24 multiplication problems (4 at each difficulty)
     for (const diff of difficulties) {
       for (let i = 0; i < 4; i++) {
-        problems.push(generateFractionMultiplication(diff));
+        problems.push(cleanItem(() => generateFractionMultiplication(diff)));
         await new Promise(resolve => setTimeout(resolve, 10));
       }
     }
@@ -307,7 +341,7 @@ async function generateProblems() {
     // Generate 24 division problems (4 at each difficulty)
     for (const diff of difficulties) {
       for (let i = 0; i < 4; i++) {
-        problems.push(generateFractionDivision(diff));
+        problems.push(cleanItem(() => generateFractionDivision(diff)));
         await new Promise(resolve => setTimeout(resolve, 10));
       }
     }
@@ -342,4 +376,6 @@ async function generateProblems() {
   }
 }
 
-generateProblems();
+module.exports = { cleanItem, generateFractionAddition, generateFractionSubtraction, generateFractionMultiplication, generateFractionDivision };
+
+if (require.main === module) generateProblems();

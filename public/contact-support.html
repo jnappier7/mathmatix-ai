@@ -49,6 +49,56 @@
       </button>
     </div>
 
+    <!-- ═══════ Guest contact form — shown instead of tickets when signed out ═══════ -->
+    <div id="section-guest-contact" class="support-section" style="display:none;">
+      <div class="section-header">
+        <h2 id="guest-title"><i class="fas fa-paper-plane"></i> Send us a message</h2>
+      </div>
+      <p id="guest-intro" style="margin:0 0 16px;">No account needed. A real person reads these and replies by email.</p>
+      <form id="guest-form" class="ticket-form" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="guest-name">Your name</label>
+            <input type="text" id="guest-name" maxlength="120" autocomplete="name" required />
+          </div>
+          <div class="form-group">
+            <label for="guest-email">Email (so we can reply)</label>
+            <input type="email" id="guest-email" maxlength="254" autocomplete="email" required />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="guest-topic">What is this about?</label>
+            <select id="guest-topic">
+              <option value="question">A question before signing up</option>
+              <option value="teacher-account">I'm a teacher and need an account</option>
+              <option value="school-license">A school or district license</option>
+              <option value="privacy">Data / privacy</option>
+              <option value="other">Something else</option>
+            </select>
+          </div>
+          <div class="form-group" id="guest-school-group" style="display:none;">
+            <label for="guest-school">School or district</label>
+            <input type="text" id="guest-school" maxlength="200" autocomplete="organization" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="guest-message">Message</label>
+          <textarea id="guest-message" rows="5" maxlength="5000" required></textarea>
+        </div>
+        <!-- Not for people: leave empty. -->
+        <div style="position:absolute;left:-9999px;" aria-hidden="true">
+          <label for="guest-website">Website</label>
+          <input type="text" id="guest-website" tabindex="-1" autocomplete="off" />
+        </div>
+        <p id="guest-status" role="status" aria-live="polite" style="min-height:1.4em;margin:8px 0;"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="guest-submit"><i class="fas fa-paper-plane"></i> Send message</button>
+          <a href="/login.html?redirect=%2Fcontact-support.html" style="margin-left:14px;">Have an account? Sign in for ticket history</a>
+        </div>
+      </form>
+    </div>
+
     <!-- ═══════ New Ticket Form (hidden by default) ═══════ -->
     <div id="section-new-ticket" class="support-section" style="display:none;">
       <div class="section-header">
@@ -190,6 +240,6 @@
     </p>
   </footer>
 
-  <script src="/js/contact-support.js" type="module"></script>
+  <script src="/js/contact-support.js?v=20261206" type="module"></script>
 </body>
 </html>

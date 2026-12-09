@@ -712,6 +712,7 @@ class CourseManager {
         // Remove the search bar so it's rebuilt fresh on next open
         const searchBar = document.getElementById('catalog-search-bar');
         if (searchBar) searchBar.remove();
+        this.clearCapNotice();
         this._catalogCache = null;
     }
 
@@ -815,6 +816,69 @@ class CourseManager {
         return { isEnrolled, sessionId, canLeave: isEnrolled && !!sessionId };
     }
 
+    // The order the catalog is shown in. Pure and static, like
+    // resolveCardActions, so it can be tested without a DOM.
+    //
+    //   1. "Your courses"         — what the student is in (their only courses
+    //                               surface on a phone).
+    //   2. "Recommended for you"  — the course for their grade, when they are
+    //                               not already in it. It used to stay in its
+    //                               grade band, so a 9th grader opened the
+    //                               catalog on Elementary with their Algebra 1
+    //                               card several screens down (QA, 2026-11-21).
+    //   3. everything else, in the server's grade-progression order.
+    //
+    // A course appears once: hoisting it removes it from its band.
+    static orderCatalog(catalog, enrolledIds, recommended) {
+        const list = catalog || [];
+        const mine = new Set(enrolledIds || []);
+        const yours = list.filter(c => mine.has(c.courseId)).map(c => ({ ...c, group: 'Your courses' }));
+        const pick = list.filter(c => c.courseId === recommended && !mine.has(c.courseId))
+            .map(c => ({ ...c, group: 'Recommended for you' }));
+        const rest = list.filter(c => !mine.has(c.courseId) && !pick.some(p => p.courseId === c.courseId));
+        return yours.concat(pick, rest);
+    }
+
+    // How long a course is, from the pacing its own modules declare
+    // (utils/coursePacing.js → paceWeeks / estMinutes on each catalog entry).
+    // The old label was moduleCount × 45 minutes: "~16h" for a year of
+    // Algebra 1. A course paced over weeks says so; a short guide (everything
+    // in week 1) gives its authored hours.
+    //
+    // FULL YEAR is 27 weeks or more of authored lessons — three quarters of a
+    // 36-week school year; the rest of a real year is review and testing. The
+    // line used to sit at 30, which called Algebra 1 (31 weeks) a full-year
+    // course and Geometry (28) "about 28 weeks": two courses a school schedules
+    // identically, described differently.
+    //
+    // A course that declares no weeks is test prep — SAT prep, whose length is
+    // however many practice tests the student takes. Its card used to show
+    // nothing in that slot; it now says what the course is built around rather
+    // than guess a number.
+    static timeLabel(course) {
+        const weeks = Number(course && course.paceWeeks) || 0;
+        const minutes = Number(course && course.estMinutes) || 0;
+        if (weeks >= 27) return 'Full-year course \u00B7 self-paced';
+        if (weeks >= 2) return `About ${weeks} weeks at school pace \u00B7 self-paced`;
+        if (weeks === 1 && minutes > 0) {
+            if (minutes < 60) return `About ${Math.round(minutes / 5) * 5} minutes`;
+            const hours = Math.round(minutes / 30) / 2;
+            return `About ${hours} hour${hours === 1 ? '' : 's'}`;
+        }
+        if (weeks === 0 && CourseManager.isTestPrep(course)) return 'Built around your practice tests \u00B7 self-paced';
+        return '';
+    }
+
+    static isTestPrep(course) {
+        return !!course && (['act-prep', 'sat-prep'].includes(course.courseId) || course.difficulty === 'Test Prep');
+    }
+
+    // Which courses can be taken again from the beginning. Test prep cannot: it
+    // is a loop of practice tests, and "starting over" there is taking a new one.
+    static canRestart(course) {
+        return !!course && !CourseManager.isTestPrep(course);
+    }
+
     renderCatalog(catalog, recommended) {
         const grid = document.getElementById('catalog-grid');
         if (!grid) return;
@@ -840,18 +904,14 @@ class CourseManager {
             'Test Prep': { bg: '#fefce8', text: '#ca8a04' }
         };
 
-        // Estimated time per module (heuristic: ~45 min per module)
-        const EST_MINUTES_PER_MODULE = 45;
-
         // Enrolled courses lead, under their own header. On a phone this modal
         // is the student's only courses surface (see resolveCardActions), and
         // "My Courses" opened it with their own courses buried 14 cards down
         // behind ones they'd never take (site review, 2026-11-03).
-        const enrolled = catalog.filter(c => CourseManager.resolveCardActions(c.courseId, this.courseSessions).isEnrolled);
-        if (enrolled.length) {
-            catalog = enrolled.map(c => ({ ...c, group: 'Your courses' }))
-                .concat(catalog.filter(c => !enrolled.includes(c)));
-        }
+        const enrolledIds = catalog
+            .filter(c => CourseManager.resolveCardActions(c.courseId, this.courseSessions).isEnrolled)
+            .map(c => c.courseId);
+        catalog = CourseManager.orderCatalog(catalog, enrolledIds, recommended);
 
         let lastGroup = '';
         catalog.forEach(course => {
@@ -873,11 +933,7 @@ class CourseManager {
             const isEnrolled = actions.isEnrolled;
             const diff = diffColors[course.difficulty] || { bg: '#f1f5f9', text: '#64748b' };
 
-            // Estimate total time for the course
-            const totalMinutes = course.moduleCount * EST_MINUTES_PER_MODULE;
-            const estTimeLabel = totalMinutes >= 60
-                ? `~${Math.round(totalMinutes / 60)}h`
-                : `~${totalMinutes}m`;
+            const estTimeLabel = CourseManager.timeLabel(course);
 
             card.innerHTML = `
                 ${isRecommended ? '<div style="position:absolute; top:-8px; right:12px; background:linear-gradient(135deg, #667eea, #764ba2); color:white; padding:2px 10px; border-radius:10px; font-size:10px; font-weight:700;">RECOMMENDED</div>' : ''}
@@ -893,8 +949,8 @@ class CourseManager {
                     ${course.tagline ? `<div style="font-size:13px; color:#555; margin-top:4px; line-height:1.4;">${this.escapeHtml(course.tagline)}</div>` : ''}
                     <div style="font-size:11px; color:#aaa; margin-top:4px; display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
                         <span>${course.moduleCount} modules</span>
-                        <span style="color:#ddd;">&middot;</span>
-                        <span><i class="fas fa-clock" style="font-size:9px; margin-right:2px;"></i>${estTimeLabel}</span>
+                        ${estTimeLabel ? `<span style="color:#ddd;">&middot;</span>
+                        <span><i class="fas fa-clock" style="font-size:9px; margin-right:2px;"></i>${estTimeLabel}</span>` : ''}
                         ${course.prerequisites.length > 0 ? `<span style="color:#ddd;">&middot;</span><span>Prereq: ${(course.prerequisiteNames || course.prerequisites).join(', ')}</span>` : ''}
                     </div>
                 </div>
@@ -904,6 +960,11 @@ class CourseManager {
                         background:linear-gradient(135deg, #667eea, #764ba2); color:white;">
                         ${isEnrolled ? '<i class="fas fa-play" style="margin-right:4px; font-size:11px;"></i>Continue' : 'Enroll'}
                     </button>
+                    ${actions.canLeave && CourseManager.canRestart(course) ? `
+                    <button class="catalog-drop-btn catalog-restart-btn" data-course-id="${course.courseId}"
+                        title="Take this course again from the beginning" aria-label="Start ${this.escapeHtml(course.title)} over from the beginning">
+                        <i class="fas fa-rotate-left" style="margin-right:4px; font-size:11px;"></i>Start over
+                    </button>` : ''}
                     ${actions.canLeave ? `
                     <button class="catalog-drop-btn" data-course-id="${course.courseId}"
                         title="Leave this course" aria-label="Leave ${this.escapeHtml(course.title)}">
@@ -942,7 +1003,15 @@ class CourseManager {
             // catalog IS the courses surface: the My Courses list (and its
             // drop-X) is display:none below 900px, so without this there is no
             // reachable way off a course at all on a phone.
-            const dropBtn = card.querySelector('.catalog-drop-btn');
+            const restartBtn = card.querySelector('.catalog-restart-btn');
+            if (restartBtn) {
+                restartBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.restartCourse(actions.sessionId);
+                });
+            }
+
+            const dropBtn = card.querySelector('.catalog-drop-btn:not(.catalog-restart-btn)');
             if (dropBtn) {
                 dropBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -982,6 +1051,8 @@ class CourseManager {
                         // Fallback: redirect to pricing page
                         window.location.href = '/pricing.html';
                     }
+                } else if (data.code === 'COURSE_CAP_REACHED') {
+                    this.showCapNotice(data, courseId);
                 } else {
                     this.showToast(data.message || 'Enrollment failed');
                 }
@@ -1385,9 +1456,60 @@ class CourseManager {
      * Repaint the catalog grid from cache if the modal is currently open.
      * Preserves the active search query and difficulty filter.
      */
+    // --------------------------------------------------
+    // Start a course over from the beginning
+    // --------------------------------------------------
+    async restartCourse(sessionId) {
+        if (!sessionId) {
+            await this.loadMySessions();
+            this.refreshCatalogIfOpen();
+            return;
+        }
+        const session = this.courseSessions.find(s => s._id === sessionId);
+        const name = this.formatCourseName(session?.courseName || 'this course');
+        const confirmed = await this.showConfirmation({
+            icon: '\u21BA',
+            title: `Start "${name}" over?`,
+            message: 'Your progress in this course goes back to the beginning and every unit is taught again. What you have learned stays on your record. This cannot be undone.',
+            confirmLabel: 'Start over',
+            confirmClass: 'danger',
+            cancelLabel: 'Keep my progress'
+        });
+        if (!confirmed) return;
+
+        try {
+            const res = await csrfFetch(`/api/course-sessions/${sessionId}/restart`, {
+                method: 'POST',
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (!data.success) {
+                this.showToast(data.message || 'Could not start the course over');
+                return;
+            }
+            this.closeCatalog();
+            await this.loadMySessions();
+            this.showToast(`${name} starts over from the beginning.`);
+            // Enter the course's fresh conversation, exactly as "Continue" would.
+            await this.activateCourse(sessionId);
+            // The tracker still holds the old run's skill list ("1 of 5 yours").
+            const tracker = typeof window !== 'undefined' ? window.lessonTracker : null;
+            if (tracker && typeof tracker.rehydrate === 'function') {
+                tracker._skills = null;
+                tracker._skillsFetchFor = null;
+                tracker.rehydrate(sessionId);
+            }
+        } catch (err) {
+            console.error('[CourseManager] Restart error:', err);
+            this.showToast('Something went wrong. Please try again.');
+        }
+    }
+
     refreshCatalogIfOpen() {
         const modal = document.getElementById('course-catalog-modal');
         if (!modal?.classList.contains('is-visible') || !this._catalogCache) return;
+        // Enrolment just changed (a course was left) — the limit notice is stale.
+        document.getElementById('catalog-cap-notice')?.remove();
         this._filterCatalog();
     }
 
@@ -1488,8 +1610,14 @@ class CourseManager {
 
         const splash = document.createElement('div');
         splash.className = 'course-welcome-splash';
+        // flex-shrink:0 is load-bearing. The chat column is a flex column, and a
+        // child with overflow:hidden has a min-height of 0 — so the column
+        // squeezed this card to the space left over (about 300px on a laptop,
+        // the header alone on a phone) and clipped the rest, which is where the
+        // baseline button and "Skip for now" live. Unreachable until a reload.
         splash.style.cssText = `
             margin: 20px auto; max-width: 520px; border-radius: 16px; overflow: hidden;
+            flex-shrink: 0; width: 100%;
             box-shadow: 0 4px 20px rgba(102,126,234,0.15); animation: catalogSlideIn 0.4s ease;
         `;
 
@@ -1546,6 +1674,7 @@ class CourseManager {
             </div>
             <div style="padding: 20px; background: white;">
                 ${welcome.overview ? `<p style="font-size: 13px; color: #555; margin: 0 0 16px; line-height: 1.5;">${this.escapeHtml(welcome.overview)}</p>` : ''}
+                ${welcome.placement && welcome.placement.message ? `<p style="font-size: 13px; color: #1f7a54; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 8px 12px; margin: 0 0 16px; line-height: 1.5;"><i class="fas fa-check-circle" style="margin-right: 6px;"></i>${this.escapeHtml(welcome.placement.message)}</p>` : ''}
                 <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: #888; letter-spacing: 0.05em; margin-bottom: 8px;">Your Learning Path</div>
                 ${unitListHtml}
                 ${units.length < welcome.moduleCount ? `<div style="font-size: 12px; color: #aaa; padding: 4px 0 0 32px;">+${welcome.moduleCount - units.length} more modules</div>` : ''}
@@ -1590,8 +1719,71 @@ class CourseManager {
         return name.split('-').map(w => UPPER.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     }
 
+    /**
+     * The two-course limit, said where the student is looking and for as long
+     * as they need it. It used to be a 3-second toast at the bottom of the
+     * screen, under a catalog whose every Enroll button still looked live —
+     * easy to miss, and it never said WHICH courses were holding the seats
+     * (the server sends them). The notice sits at the top of the catalog,
+     * directly above "Your courses", where the Leave buttons are.
+     */
+    showCapNotice(data, courseId) {
+        const grid = document.getElementById('catalog-grid');
+        if (!grid || !grid.parentNode) { this.showToast(data.message || 'Enrollment failed'); return; }
+        this.clearCapNotice();
+
+        const wanted = (this._catalogCache || []).find(c => c.courseId === courseId);
+        const names = (data.activeCourses || []).map(c => c.courseName).filter(Boolean);
+        const max = data.maxConcurrent || names.length || 2;
+        const list = names.length > 1
+            ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]
+            : (names[0] || '');
+
+        const notice = document.createElement('div');
+        notice.id = 'catalog-cap-notice';
+        notice.setAttribute('role', 'alert');
+        notice.style.cssText = 'display:flex; align-items:flex-start; gap:10px; margin:0 0 14px 0; padding:12px 14px; '
+            + 'border-radius:10px; background:#fef2f2; border:1px solid #fecaca; color:#7f1d1d; font-size:13.5px; line-height:1.45;';
+
+        const text = document.createElement('div');
+        text.style.cssText = 'flex:1; min-width:0;';
+        const lead = document.createElement('strong');
+        lead.textContent = `You can take ${max} courses at a time.`;
+        text.appendChild(lead);
+        text.appendChild(document.createTextNode(
+            (list ? ` You're in ${list}.` : '')
+            + ` To start ${wanted ? wanted.title : 'a new course'}, leave one first — use the Leave button beside it`
+            + ' under Your courses. Your progress is saved if you come back.'));
+
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.textContent = '\u00D7';
+        close.style.cssText = 'flex-shrink:0; width:32px; height:32px; border:none; background:transparent; color:#7f1d1d; font-size:20px; line-height:1; cursor:pointer; border-radius:6px;';
+        close.addEventListener('click', () => this.clearCapNotice());
+
+        notice.appendChild(text);
+        notice.appendChild(close);
+        const before = document.getElementById('catalog-search-bar') || grid;
+        before.parentNode.insertBefore(notice, before);
+
+        // Bring it, and the Leave buttons under it, into view.
+        const scroller = grid.closest('.modal-content');
+        if (scroller) {
+            try { scroller.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { scroller.scrollTop = 0; }
+        }
+    }
+
+    clearCapNotice() {
+        const old = document.getElementById('catalog-cap-notice');
+        if (old) old.remove();
+    }
+
     showToast(message) {
         const toast = document.createElement('div');
+        // Announced to screen readers; it was silent.
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
         toast.style.cssText = `
             position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
             background: #333; color: white; padding: 12px 24px; border-radius: 10px;

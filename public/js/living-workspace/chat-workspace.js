@@ -69,6 +69,20 @@
   }
   var BOARD = resolveBoard();
 
+  // VOICE MODE ALWAYS HAS THE BOARD (owner 2026-11-27: "Board should always
+  // show during live voice mode"). A call has no message to put the math in —
+  // what the tutor says is gone the moment it is said — so the board is the
+  // only place the work can live, whatever WORK_BOARD says. The view is
+  // therefore ALWAYS mounted and kept in step with the conversation (the
+  // server keeps its ledger with the board off too, and seeds the voice
+  // session from that same ledger, so the tutor and the student are looking at
+  // the same work). What the switch decides is only whether the student SEES
+  // it outside a call: boardLive() is the one question every visible effect
+  // asks — the dock, the body classes that move the layout, sealed cards.
+  function inVoice() { return !!document.body && document.body.classList.contains('cr-voice'); }
+  function isLive(board, voice) { return !!(board || voice); }
+  function boardLive() { return isLive(BOARD, inVoice()); }
+
   // Chat context for the student-move loop (P7). Chat refines it via
   // window.LWS_CHAT.setContext({ conversationId, workspaceId }).
   var ctx = { conversationId: null, workspaceId: 'chat' };
@@ -114,15 +128,15 @@
   // public/ with a 7-day cache and no content hashing, so bump this whenever
   // any living-workspace asset changes (and the chat.html <script ?v=> tag to
   // match, so this file itself refreshes). See project_asset_cache_busting.
-  var ASSET_V = '?v=20261025a';
+  var ASSET_V = '?v=20261128a';
   var BASE = '/js/living-workspace/';
   var SCRIPTS = [
     'core/flags.js', 'core/viewport.js', 'core/elementRegistry.js',
     'core/snapshotManager.js', 'core/a11yCommands.js', 'core/ledgerReplay.js',
     'core/sourceList.js', 'dom/sourceDock.js', 'dom/notebookPanel.js', 'dom/modelElement.js',
     'dom/gridRenderer.js', 'dom/overlayManager.js', 'dom/equationElement.js',
-    'dom/tileElement.js', 'dom/numberLineElement.js', 'dom/graphElement.js',
-    'dom/noteElement.js', 'dom/imageElement.js', 'dom/studentMoveClient.js',
+    'dom/tileElement.js', 'dom/tileMatElement.js', 'dom/numberLineElement.js', 'dom/graphElement.js',
+    'dom/noteElement.js', 'dom/interactives.js', 'dom/imageElement.js', 'dom/studentMoveClient.js',
     'dom/interactionController.js', 'dom/shell.js', 'dom/legacyBoardAdapter.js',
     'dom/derivationView.js', 'dom/voiceBoardTranslate.js',
   ];
@@ -156,6 +170,294 @@
     document.body.appendChild(s);
   }
 
+  // PHONES: THE DESK BECOMES THE BOARD. A phone has one column and no room for
+  // both the tutor's card and the work, so while a problem is in focus the dock
+  // is pinned at the top of the screen, where the tutor was, and the
+  // conversation scrolls beneath it; when the work is sealed the tutor comes
+  // back. This only says WHEN (body.mm-board-up = the dock has work in it);
+  // the phone layout is CSS, phone widths only (living-workspace.css "the desk
+  // becomes the board"). A wide screen has its own answer: placeDock, below.
+  function boardIsUp(root) { return !!root && !root.classList.contains('is-empty'); }
+
+  // DESKTOP: THE BOARD HANGS UNDER THE TUTOR. On a wide screen the work used
+  // to sit above the composer, where three steps left the conversation one
+  // bubble (measured at 1366x800). Math is a narrow, tall column and the
+  // tutor's column is exactly that shape — so while a problem is in focus the
+  // dock MOVES into the tutor's column: the tutor's card shortens to a strip,
+  // the board hangs under it at the column's full height, and the
+  // conversation keeps the whole chat column. With no work the dock goes home
+  // (above the composer, where it is empty and takes no space) and the
+  // tutor's column is exactly as it was — courses, standings, the lot.
+  // This is the one layout CSS cannot do alone (the dock changes parent), so
+  // the script moves the node and stamps body.mm-board-side; everything else
+  // is living-workspace.css "the board hangs under the tutor". Narrower than
+  // SIDE_MQ there is no room for the column, and the dock stays in the chat.
+  var SIDE_MQ = '(min-width: 1100px)';
+  // Not in voice mode (its own stage), and not while the student has the
+  // tutor's column minimized (body.cr-hero-min, adjustable-panels.js): a board
+  // moved into a hidden column would be work nobody can see, so there it stays
+  // in the chat.
+  function wantsSide(up, wide, voice, tutorHidden) { return !!(up && wide && !voice && !tutorHidden); }
+  // A PHONE IN A CALL: THE BOARD IS THE STAGE. In voice mode a phone hides the
+  // chat column outright (mobile-tutor-cam.css — the call is the cam, the
+  // work, and the mic), and the dock lives inside that column, so it went
+  // with it and the call was an empty screen. There the dock moves out to
+  // <body> and fills the space between the tutor's card and the mic
+  // (voice-mode.css "the board is the stage"), work or no work — an empty
+  // board says where the work will go. Leaving the call sends it home.
+  var PHONE_MQ = '(max-width: 768px)';
+  function wantsStage(voice, phone) { return !!(voice && phone); }
+  function placeDock(up) {
+    var slot = document.getElementById('cr-work-dock');
+    var col = document.querySelector('.cr-hero-col');
+    var hero = col && col.querySelector('.cr-tutor-hero');
+    var home = document.getElementById('input-container');
+    if (!slot || !col || !hero || !home || !home.parentNode) return false;
+    var mq = window.matchMedia ? window.matchMedia(SIDE_MQ) : null;
+    var phone = window.matchMedia ? window.matchMedia(PHONE_MQ) : null;
+    var body = document.body.classList;
+    var stage = wantsStage(body.contains('cr-voice'), !!(phone && phone.matches));
+    var side = wantsSide(up, !!(mq && mq.matches), body.contains('cr-voice'), body.contains('cr-hero-min'));
+    var was = slot.parentNode;
+    var to = stage ? document.body : (side ? col : home.parentNode);
+    if (was !== to) {
+      if (stage) document.body.appendChild(slot);
+      else if (side) col.insertBefore(slot, hero.nextSibling);
+      else home.parentNode.insertBefore(slot, home);
+    }
+    document.body.classList.toggle('mm-board-side', side);
+    document.body.classList.toggle('mm-board-stage', stage);
+    return was !== to;
+  }
+
+  // "Showing" = the dock has work in it AND the student has not hidden it.
+  // While that holds, sealed cards stay out of the transcript
+  // (living-workspace.css, "No inline cards while the board is showing"). The
+  // dock changes parent on a wide screen, so no sibling selector can reach
+  // it — the state rides on <body>.
+  function syncBoardShowing() {
+    var slot = document.getElementById('cr-work-dock');
+    var body = document.body.classList;
+    var on = body.contains('mm-board-up') && !!slot && !slot.classList.contains('is-collapsed');
+    if (body.contains('mm-board-showing') === on) return;
+    // Cards entering or leaving the transcript move everything below them; a
+    // student reading the newest line keeps it.
+    var box = document.getElementById('chat-messages-container');
+    var atBottom = !!box && (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
+    body.toggle('mm-board-showing', on);
+    if (atBottom) requestAnimationFrame(function () { box.scrollTop = box.scrollHeight; });
+  }
+
+  function watchBoardUp(root) {
+    if (!root || !document.getElementById('cr-work-dock')) return;
+    var was = null;
+    function settleThread() {
+      var thread = document.getElementById('chat-messages-container');
+      if (thread) requestAnimationFrame(function () { thread.scrollTop = thread.scrollHeight; });
+    }
+    function sync() {
+      // Board off outside a call: the view may hold work, but none of it is
+      // showing, so nothing about the layout may move for it.
+      var live = boardLive();
+      var slot = document.getElementById('cr-work-dock');
+      if (slot) slot.classList.toggle('is-off', !live);
+      var up = live && boardIsUp(root);
+      // The conversation's width or height just changed: keep its newest line.
+      if (placeDock(up)) settleThread();
+      if (up === was) return;
+      was = up;
+      document.body.classList.toggle('mm-board-up', up);
+      syncBoardShowing();
+      if (!up) return;
+      var face = document.querySelector('#cr-work-dock .lws-dock-face');
+      var src = ['mm-cam-pill-avatar', 'cr-tutor-portrait'].map(function (id) {
+        var el = document.getElementById(id);
+        return (el && el.getAttribute('src')) || '';
+      }).filter(Boolean)[0];
+      if (face && src) { face.src = src; face.hidden = false; }
+      // The newest message was at the bottom of the thread before the board
+      // took its share of the column; keep it there.
+      var thread = document.getElementById('chat-messages-container');
+      if (thread) requestAnimationFrame(function () { thread.scrollTop = thread.scrollHeight; });
+    }
+    sync();
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['class'] });
+    }
+    // A window dragged across the breakpoint moves the board with it.
+    var mq = window.matchMedia ? window.matchMedia(SIDE_MQ) : null;
+    if (mq && mq.addEventListener) mq.addEventListener('change', sync);
+    var phone = window.matchMedia ? window.matchMedia(PHONE_MQ) : null;
+    if (phone && phone.addEventListener) phone.addEventListener('change', sync);
+    // …and so does minimizing or restoring the tutor, or entering voice mode.
+    // (sync only ever sets body classes to what they already are when nothing
+    // changed, which records no mutation — so this cannot loop.)
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+    watchKeyboard();
+  }
+
+  // KEYBOARD UP. The chat column is a fixed box the size of the LAYOUT viewport,
+  // and on today's phones the keyboard does not resize that: it covers the
+  // bottom and the browser slides the visible part down to the composer — so
+  // whatever is pinned at the top slides off the screen. For the tutor's pill
+  // that never mattered. For the board it is the worst moment to lose it: the
+  // student is typing the next line of the very work that just left.
+  // So while the keyboard is up this publishes where the VISIBLE part is
+  // (--mm-vv-top / --mm-vv-h, from visualViewport) and stamps
+  // body.mm-board-kb; the CSS fits the column to it — board, a line of
+  // conversation, composer, all above the keyboard. The class is set whether
+  // or not the board is up (the CSS asks for both), so a board that arrives
+  // while the student is typing is placed correctly at once.
+  function keyboardIsUp(visibleH, tallestH) { return visibleH < tallestH - 140; }
+  function watchKeyboard() {
+    var vv = window.visualViewport;
+    if (!vv || watchKeyboard.on) return;
+    watchKeyboard.on = true;
+    // A pinch-zoom shrinks the visual viewport too; times the scale it is the
+    // same height as before, so only a keyboard reads as one.
+    function visible() { return vv.height * (vv.scale || 1); }
+    function across() { return vv.width * (vv.scale || 1); }
+    var tallest = visible(), width = across();
+    function update() {
+      // A rotation is a new screen: forget the old height.
+      if (Math.abs(across() - width) > 1) { width = across(); tallest = visible(); }
+      if (visible() > tallest) tallest = visible();
+      var up = keyboardIsUp(visible(), tallest);
+      var st = document.documentElement.style;
+      if (up) {
+        st.setProperty('--mm-vv-top', Math.max(0, Math.round(vv.offsetTop)) + 'px');
+        st.setProperty('--mm-vv-h', Math.round(vv.height) + 'px');
+      } else {
+        st.removeProperty('--mm-vv-top');
+        st.removeProperty('--mm-vv-h');
+      }
+      var was = document.body.classList.contains('mm-board-kb');
+      document.body.classList.toggle('mm-board-kb', up);
+      // The window just changed size under both scrollers: put each back on
+      // its newest line — the step being worked, the tutor's last message.
+      if (up !== was) requestAnimationFrame(function () {
+        ['#cr-work-dock .lws-dv', '#chat-messages-container'].forEach(function (sel) {
+          var el = document.querySelector(sel);
+          if (el) el.scrollTop = el.scrollHeight;
+        });
+      });
+    }
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    update();
+  }
+
+  // SWIPE THE BOARD AWAY (phones). Push the board up by its bar or its grab
+  // handle and it tucks into the bar, leaving the whole screen to the
+  // conversation; pull down and it comes back. The board follows the finger
+  // (its height is the drag) and on release it finishes whichever way
+  // swipeDecision says. The gesture lives on the bar and the handle only —
+  // never on the work itself, which scrolls, and whose tiles are dragged.
+  //   collapsed: is the board tucked away now?   dy: finger travel, down = +
+  //   full: the board's open height in px
+  function swipeDecision(collapsed, dy, full) {
+    var need = Math.min(48, Math.max(24, (full || 0) * 0.25));
+    if (collapsed) return dy > need ? 'open' : 'stay';
+    return dy < -need ? 'close' : 'stay';
+  }
+  function wireDockSwipe(slot, bar, grab, mount, setCollapsed) {
+    var phone = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+    var drag = null, busy = null;
+    function calm() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    function onPhoneBoard() { return !!(phone && phone.matches && document.body.classList.contains('mm-board-up')); }
+    function clear() {
+      mount.style.transition = ''; mount.style.maxHeight = ''; mount.style.overflow = ''; mount.style.opacity = '';
+      slot.classList.remove('is-dragging');
+    }
+    // Glide the board's height to `to` (0 = tucked away), then settle its state.
+    function finish(to, full, done) {
+      if (busy) busy();
+      if (calm()) { clear(); done(); return; }
+      mount.style.transition = 'max-height 240ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease';
+      mount.style.maxHeight = to + 'px';
+      mount.style.opacity = to > 0 ? '1' : '0';
+      var ended = false, timer = null;
+      function end() {
+        if (ended) return; ended = true; busy = null;
+        clearTimeout(timer); mount.removeEventListener('transitionend', onEnd);
+        clear(); done();
+      }
+      function onEnd(e) { if (e.target === mount && e.propertyName === 'max-height') end(); }
+      mount.addEventListener('transitionend', onEnd);
+      timer = setTimeout(end, 320);
+      busy = end;
+    }
+    // Put the board under script control at its current height.
+    function take(collapsed) {
+      if (busy) busy();
+      slot.classList.add('is-dragging');
+      mount.style.transition = 'none';
+      mount.style.overflow = 'hidden';
+      mount.style.maxHeight = 'none';
+      var full = mount.offsetHeight;
+      mount.style.maxHeight = (collapsed ? 0 : full) + 'px';
+      mount.style.opacity = collapsed ? '0' : '1';
+      void mount.offsetHeight;   // commit the starting height before any glide
+      return full;
+    }
+    // The animated switch, for the Hide/Show button and a tap on the handle.
+    function slide(toCollapsed) {
+      var isCollapsed = slot.classList.contains('is-collapsed');
+      if (toCollapsed === isCollapsed) return;
+      if (!onPhoneBoard() || calm()) { setCollapsed(toCollapsed); return; }
+      var full = take(isCollapsed);
+      finish(toCollapsed ? 0 : full, full, function () { setCollapsed(toCollapsed); });
+    }
+    if (!window.PointerEvent) return slide;
+
+    function down(e) {
+      if (!onPhoneBoard()) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // Buttons on the bar (Hide, text size) keep their taps.
+      if (e.currentTarget === bar && e.target.closest && e.target.closest('button')) return;
+      drag = { id: e.pointerId, y: e.clientY, x: e.clientX, collapsed: slot.classList.contains('is-collapsed'), full: 0, moved: false, dy: 0, el: e.currentTarget };
+    }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var dy = e.clientY - drag.y, dx = e.clientX - drag.x;
+      if (!drag.moved) {
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
+        drag.moved = true;
+        try { drag.el.setPointerCapture(drag.id); } catch (_) {}
+        drag.full = take(drag.collapsed);
+        slot.classList.add('is-held');
+      }
+      // The board's height IS the drag. Past either end it gives a little and
+      // no more, so the finger feels the limit instead of a dead stop.
+      var raw = (drag.collapsed ? 0 : drag.full) + dy;
+      var h = raw < 0 ? 0 : raw > drag.full ? drag.full + Math.min(14, (raw - drag.full) * 0.2) : raw;
+      mount.style.maxHeight = h + 'px';
+      mount.style.opacity = String(Math.min(1, 0.35 + 0.65 * (drag.full ? h / drag.full : 1)));
+      drag.dy = dy;
+      if (e.cancelable) e.preventDefault();
+    }
+    function up(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var d = drag; drag = null;
+      if (!d.moved) return;
+      slot.classList.remove('is-held');
+      grab._draggedAt = Date.now();
+      var what = swipeDecision(d.collapsed, d.dy, d.full);
+      if (what === 'close') finish(0, d.full, function () { setCollapsed(true); });
+      else if (what === 'open') finish(d.full, d.full, function () { setCollapsed(false); });
+      else finish(d.collapsed ? 0 : d.full, d.full, function () {});
+    }
+    [bar, grab].forEach(function (el) {
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+    return slide;
+  }
+
   // Where the work docks: a slot inside the chat column, between the message
   // list and the composer (chat.html #cr-work-dock). Falls back to a floating
   // panel when the slot is absent (dev harnesses, other pages) so the
@@ -185,9 +487,30 @@
         toggle.setAttribute('aria-label', collapsed ? 'Show our work' : 'Hide our work');
       }
       paintToggle(false);
-      toggle.addEventListener('click', function () {
-        paintToggle(slot.classList.toggle('is-collapsed'));
-      });
+      function setCollapsed(on) {
+        slot.classList.toggle('is-collapsed', !!on);
+        paintToggle(!!on);
+      }
+      // The transcript needs to know too (syncBoardShowing). Watched rather
+      // than set here, because the phone's swipe collapses the dock itself.
+      if (typeof MutationObserver === 'function') {
+        new MutationObserver(syncBoardShowing).observe(slot, { attributes: true, attributeFilter: ['class'] });
+      }
+      // On a phone the same change glides (wireDockSwipe hands back the
+      // animated version); everywhere else it is the plain switch.
+      var slide = null;
+      function flip() { (slide || setCollapsed)(!slot.classList.contains('is-collapsed')); }
+      toggle.addEventListener('click', flip);
+      // On a phone the dock takes the tutor's place at the top of the screen
+      // (see watchBoardUp), so the tutor's face rides on the bar of the board
+      // they are writing on. CSS shows it only there; the src is filled in
+      // when the board goes up, because the tutor is chosen after this runs.
+      var face = document.createElement('img');
+      face.className = 'lws-dock-face';
+      face.alt = '';
+      face.setAttribute('aria-hidden', 'true');
+      face.hidden = true;
+      bar.appendChild(face);
       bar.appendChild(label);
       bar.appendChild(toggle);
       slot.appendChild(bar);
@@ -195,6 +518,23 @@
       var mountIn = document.createElement('div');
       mountIn.id = 'lws-chat-mount';
       slot.appendChild(mountIn);
+
+      // The grab handle: on a phone the board hangs from the top of the
+      // screen, so its bottom edge is what you push up to get the whole
+      // conversation back and pull down to bring the work back. A tap toggles.
+      // CSS shows it on phones only.
+      var grab = document.createElement('button');
+      grab.type = 'button';
+      grab.className = 'lws-dock-grab';
+      grab.setAttribute('aria-label', 'Slide our work up or down');
+      grab.addEventListener('click', function () {
+        // A mouse drag ends in a click; a touch drag does not. Either way a
+        // drag is not a tap.
+        if (grab._draggedAt && Date.now() - grab._draggedAt < 350) return;
+        flip();
+      });
+      slot.appendChild(grab);
+      slide = wireDockSwipe(slot, bar, grab, mountIn, setCollapsed);
       return mountIn;
     }
 
@@ -321,6 +661,9 @@
     // now would render every card as a bare "Solved" and place it blind, so
     // hold the entries and paint them once the replay is annotated.
     if (sealDeferred) { sealDeferred.push(entry); return; }
+    // Board off and not in a call: the view is only being kept in step, and
+    // nothing of it shows — a finished problem must not surface as a card.
+    if (!boardLive()) return;
     sealToTranscript(entry);
   }
 
@@ -340,6 +683,11 @@
     else if (window.LWS.NoteElement) r.image = window.LWS.NoteElement.makeRenderer();
     // Geometry (P17): titled note card until a real figure renderer lands.
     if (window.LWS.NoteElement) r.geometry = window.LWS.NoteElement.makeRenderer();
+    // Algebra tiles on the card: the server decides which tiles a line is
+    // (utils/workspace/tileMat.js); the student drags, flips and cancels them.
+    if (window.LWS.TileMatElement) {
+      r.algebra_tiles = window.LWS.TileMatElement.makeRenderer({ onChange: queueTilesReport, onAsk: showTutorTheTiles });
+    }
     // Interactive concept models (§6.8) — bridges to the page's
     // ConceptModelRenderer engine (JSXGraph/tokens, linked representations).
     // §6.9: settled manipulations become exploration StudentMoves — verified
@@ -364,7 +712,6 @@
   }
 
   api.applyBoardCommands = function (cmds) {
-    if (!BOARD) return;
     if (!Array.isArray(cmds) || cmds.length === 0) return;
     render(cmds);
   };
@@ -374,7 +721,6 @@
   // during a voice session instead of freezing after the first (text-posed)
   // problem. No-op if the translator or payload is empty.
   api.applyVoiceBoard = function (payload) {
-    if (!BOARD) return;
     if (!window.LWS || typeof window.LWS.voiceToBoardCommands !== 'function') return;
     var cmds;
     try { cmds = window.LWS.voiceToBoardCommands(payload); }
@@ -449,6 +795,56 @@
     catch (e) { console.error('[LWS_CHAT] open linked source failed', e); }
   }
 
+  // ── The tutor sees the tile mat ──────────────────────────────────────
+  // Each change on a mat is reported to the server as tile COUNTS plus the kind
+  // of move (never text); the server writes what the tutor reads from those
+  // (utils/workspace/tileMatState.js) and keeps it on the tiles card, which is
+  // also what brings the mat back after a reload. Reports are batched — a burst
+  // of drags is one request carrying the latest counts and the moves in order.
+  var tilesPending = {};     // start line → { sides, moves[] }
+  var tilesTimer = null;
+  var tilesInFlight = Promise.resolve();
+
+  function queueTilesReport(detail) {
+    if (!detail || !detail.start || !Array.isArray(detail.sides)) return;
+    var slot = tilesPending[detail.start] || (tilesPending[detail.start] = { sides: null, moves: [] });
+    slot.sides = detail.sides;
+    if (detail.move) slot.moves.push(detail.move);
+    if (tilesTimer) clearTimeout(tilesTimer);
+    tilesTimer = setTimeout(flushTilesReports, 700);
+  }
+
+  // Send everything queued. Resolves when the server has it (or has refused
+  // it) — never rejects: a mat that cannot report is still a working mat.
+  function flushTilesReports() {
+    if (tilesTimer) { clearTimeout(tilesTimer); tilesTimer = null; }
+    var batch = tilesPending;
+    tilesPending = {};
+    var doFetch = window.csrfFetch || window.fetch;
+    Object.keys(batch).forEach(function (start) {
+      var body = JSON.stringify({ start: start, sides: batch[start].sides, moves: batch[start].moves });
+      tilesInFlight = tilesInFlight.then(function () {
+        return doFetch('/api/student-moves/tiles', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' }, body: body,
+        });
+      }).catch(function () { /* the next change reports the whole mat again */ });
+    });
+    return tilesInFlight;
+  }
+
+  // "Show my tutor": make sure the server has the mat as it is NOW, then send
+  // an ordinary chat message — the tutor's reply comes down the normal turn,
+  // reading the mat from the board block like everything else on the board.
+  function showTutorTheTiles(detail) {
+    if (detail) { queueTilesReport({ start: detail.start, sides: detail.sides, move: null }); }
+    flushTilesReports().then(function () {
+      if (typeof window.mmSendChatMessage === 'function') {
+        window.mmSendChatMessage('Look at what I did with the tiles.');
+      }
+    });
+  }
+
   // A settled concept-model manipulation (§6.9): one exploration StudentMove
   // per changed param. withTutor:false — exploration never runs a tutor turn;
   // the server judges meaningful-vs-noise and records transfer evidence.
@@ -477,68 +873,6 @@
       } catch (e) { console.error('[LWS_CHAT] model move send failed', e); }
     });
   }
-
-  // A filled scaffold blank (owner call, 2026-07-28): ONE StudentMove through
-  // the tile lane — server-authoritative verdict (deterministic for a single-
-  // blank equation) + the tutor's reaction in the same round trip. The board
-  // paints the verdict; the reaction lands in chat via appendMessage.
-  document.addEventListener('lws:blank-submit', function (e) {
-    var d = e && e.detail;
-    if (!d || !window.LWS || !window.LWS.StudentMoveClient) return;
-    try {
-      window.LWS.StudentMoveClient.sendMove({
-        conversationId: String(ctx.conversationId || ''),
-        workspaceId: String(ctx.workspaceId || 'chat'),
-        elementId: (d.row && d.row.getAttribute('data-lws-id')) || 'scaffold',
-        elementType: 'equation',
-        source: 'keyboard',
-        mode: 'attempt',
-        gestureType: 'edit',
-        operation: {
-          type: 'fill_blank',
-          parameters: { stepTex: d.stepTex, blankIndex: d.blankIndex, value: d.value },
-        },
-        previousState: { tex: d.stepTex },
-        proposedState: { filled: d.value },
-      }, { withTutor: true, fetch: window.csrfFetch || undefined }).then(function (result) {
-        var vm = result && result.verifiedMove;
-        var box = d.row && d.row.querySelector('.lws-blank-pending');
-        if (box) {
-          box.classList.remove('lws-blank-pending');
-          if (vm && vm.mathematicallyValid === true) box.classList.add('lws-blank-ok');
-          else if (vm && vm.mathematicallyValid === false) box.classList.add('lws-blank-bad');
-          else box.classList.add('lws-blank-open');   // tutor decides — stay neutral
-        }
-        // Only a 2xx carries tutor speech. On any non-2xx the body is an ERROR
-        // envelope from utils/apiResponse.fail(), whose `message` is written for
-        // a developer, not a student: /api/student-moves sits behind isStudent,
-        // so a teacher/admin preview, an impersonated session or a demo clone
-        // gets 403 "Forbidden: Students only." — which shipped into the ACT
-        // bootcamp transcript as a tutor bubble (owner report, 2026-09-21).
-        // A lapsed session (401) and a quota block (402/429) leak the same way.
-        // The blank is already painted neutral above, so bailing here just means
-        // the tutor says nothing — the right failure for an unreadable reply.
-        if (!result || !result.ok) {
-          if (window.console && console.warn) {
-            console.warn('[workspace] student-move failed:', result && result.status);
-          }
-          return;
-        }
-        var resp = result.response;
-        // `message` is deliberately NOT in this chain — it is the error channel.
-        var text = resp && (resp.text || (resp.response && resp.response.text));
-        if (text && typeof window.appendMessage === 'function') {
-          window.appendMessage(text, 'ai');
-        }
-        // Full celebration, same as a typed turn: XP ladder, level-ups, coins,
-        // quest events, badges (script.js applyTurnRewards — shared renderer).
-        // AFTER appendMessage so the inline XP chip lands on the reaction bubble.
-        if (resp && typeof window.mmApplyTurnRewards === 'function') {
-          try { window.mmApplyTurnRewards(resp); } catch (err) { console.error('[LWS_CHAT] turn rewards failed', err); }
-        }
-      }).catch(function (err) { console.error('[LWS_CHAT] blank move failed', err); });
-    } catch (err) { console.error('[LWS_CHAT] blank move failed', err); }
-  });
 
   // A confirmed region selection: the crop goes to the tutor as a normal chat
   // photo turn (OCR, diagnose, the works) tagged with the source ref so the
@@ -580,7 +914,7 @@
     } finally {
       var held = sealDeferred;
       sealDeferred = null;              // before painting, so a seal can't re-queue
-      held.forEach(sealToTranscript);
+      if (boardLive()) held.forEach(sealToTranscript);
     }
     // The in-focus problem's source link survives the reload too.
     if (ledger.current && ledger.current.sourceRef) {
@@ -590,7 +924,6 @@
   }
 
   api.hydrate = function (ledger) {
-    if (!BOARD) return;             // no board → nothing to replay
     pending = null;                 // queued live turns belong to the old view
     if (!ready || !dv) { pendingLedger = ledger || null; return; }
     doHydrate(ledger);
@@ -601,15 +934,21 @@
     loadNext(0, function () {
       if (!window.LWS) { console.error('[LWS_CHAT] workspace modules not available after load'); return; }
       var mount = null;
-      if (BOARD) {
-        if (!window.LWS.DerivationView) { console.error('[LWS_CHAT] DerivationView not available after load'); return; }
+      // Mounted with the board off too: voice mode shows it (see boardLive).
+      // A missing view is fatal only where the board is the page's own
+      // surface; with it off the Notebook and Source Dock still mount.
+      if (window.LWS.DerivationView) {
         mount = buildDock();
         dv = new window.LWS.DerivationView(mount, {
           renderers: makeRenderers(),
           onOpenSource: openLinkedSource,
           onSeal: onSeal,
         });
+      } else {
+        console.error('[LWS_CHAT] DerivationView not available after load');
+        if (BOARD) return;
       }
+      try { watchBoardUp(dv && dv.el && dv.el.root); } catch (e) { console.error('[LWS_CHAT] board-up watch failed', e); }
       // The derivation's A−/A+ text-size control pins itself to its own
       // top-right corner. In a full-height rail that read as board chrome; over
       // a short dock whose card is left-aligned it reads as an orphan floating
@@ -645,7 +984,7 @@
       // arrived AFTER the hydrate and renders on top of the rebuilt board.
       if (pendingLedger !== undefined) { var l = pendingLedger; pendingLedger = undefined; doHydrate(l); }
       if (pending) { var p = pending; pending = null; render(p); }
-      console.log('[LWS_CHAT] mounted (' + (BOARD ? 'inline work dock' : 'notebook + sources only, board off') + ', mode=' + MODE + ')');
+      console.log('[LWS_CHAT] mounted (' + (BOARD ? 'inline work dock' : 'board off: work dock in voice mode only') + ', mode=' + MODE + ')');
     });
   }
 

@@ -17,7 +17,8 @@ const { analyzeError, findKnownMisconception, MISCONCEPTION_LIBRARY } = require(
 const { hasMathematicalContent } = require('./verificationState');
 const { verifyDerivation, isTrueArithmeticFact } = require('../derivationVerifier');
 const { isFinalForm } = require('./solveCredit');
-const { llmVerifyMethod, articulatesMethod } = require('./llmVerifier');
+const { asksForKey, stampIsMention, solvesLikePin } = require('./poseStamp');
+const { llmVerifyMethod, articulatesMethod, statesPinnedMath } = require('./llmVerifier');
 const { parseFractionOrDecimal } = require('../answerComparison');
 const { stripThousandsSeparators } = require('../mathUnicodeNormalizer');
 
@@ -91,6 +92,22 @@ function stripLatexDelimiters(text) {
  * "x = -7/3 or 1", "3 and 2". Used to gate the canonical-problem override
  * so single-value sub-step answers are never affected.
  */
+/**
+ * Does the student assign values to the pinned problem's own variable —
+ * "x = -7 or x = 2", "(x+7)(x-2)=0, x = -7 or 2"? That is a claim about the
+ * pin's solution, and the pin may reject it. A bare pair ("-6 and 1") is not.
+ */
+function claimsRootsOf(rawText, pinTex) {
+  const text = stripLatexDelimiters(rawText || '');
+  const assigned = new Set();
+  const rx = /(?:^|[^a-z0-9])([a-z])\s*=\s*[-+±]?\s*\d/gi;
+  let m;
+  while ((m = rx.exec(text)) !== null) assigned.add(m[1].toLowerCase());
+  if (assigned.size === 0) return false;
+  const pin = String(pinTex || '').replace(/\\[a-zA-Z]+/g, ' ');
+  return [...assigned].some((v) => new RegExp(`(?:^|[^a-z])${v}(?![a-z])`, 'i').test(pin));
+}
+
 function statesRootSet(text) {
   if (!text || typeof text !== 'string') return false;
   const t = text.toLowerCase();
@@ -350,7 +367,43 @@ async function diagnoseTransformation(observation, context) {
   // each against the posed problem and pinpoint the first that breaks. A valid
   // chain is demonstrated reasoning by definition (decide affirms + advances,
   // never "how did you do it?"). correctAnswer stays null so nothing is revealed.
-  const chain = verifyDerivation(chainText(rawText), context.pinnedProblemTex);
+  let chain = verifyDerivation(chainText(rawText), context.pinnedProblemTex);
+  // ── "Mine": the work is for the student's own problem, not the pinned one ──
+  // When the tutor brings in a parallel example the board can end up holding
+  // IT. The student then carries the idea back — "oh so mine is
+  // (x-7)(x+2)=0, x = 7 or x = -2" — and that correct solve of their own
+  // problem was graded against the example and called wrong, with the tutor
+  // asserting "the roots you listed don't satisfy those factors" (live,
+  // 2026-11-26). When the turn points back and the work is a valid solve of a
+  // problem stated earlier in the conversation, it is correct for that
+  // problem. Only ever an upgrade: work that fits no known problem stays wrong.
+  let unanchored = false;
+  if (chain.verifiable) {
+    const recentTutor = context.recentAssistantMessages || [];
+    const lastTutorText = (recentTutor[recentTutor.length - 1] || {}).content || '';
+    const pointsBack = POINTS_TO_OWN.test(rawText) || REFERS_BACK.test(rawText) || REFERS_BACK.test(lastTutorText);
+    const wrongForPin = chain.answerCorrect === false && chain.targetSource === 'problem';
+    // With no board problem a chain can only be checked against itself, and a
+    // wrong factoring carried through consistently passes that check.
+    const selfConsistentOnly = chain.answerCorrect === true && chain.targetSource === 'internal';
+    if (pointsBack && (wrongForPin || selfConsistentOnly)) {
+      const own = chainForEarlierProblem(rawText, context);
+      if (own.chain) {
+        console.log(`[Diagnose] Work points back to an earlier problem (${own.chain.target}) and solves it`);
+        chain = own.chain;
+      } else if (selfConsistentOnly && own.known > 0) {
+        // It names a problem of the student's own, problems are on record, and
+        // it solves none of them. Agreeing with itself is not enough to call
+        // it right; not knowing which problem "mine" is, is not enough to
+        // call it wrong.
+        console.log('[Diagnose] Self-consistent work for "mine" solves no problem on record — no verdict');
+        unanchored = true;
+      }
+    }
+  }
+  if (unanchored) {
+    return { type: 'unverifiable', isCorrect: null, answer: chain.finalAnswer, correctAnswer: null, misconception: null, evidence: null, verificationSource: null, isTransformation: true };
+  }
   if (chain.verifiable) {
     // A chain that stops short of the answer ("2(x+3)=10 / 2x+6=10") still
     // "reaches" it in the solver's sense — every line solves to the target — but
@@ -587,6 +640,41 @@ async function diagnoseConceptual(observation, context) {
 
 const REFERS_BACK = /\b(?:original|first (?:one|problem|question)|my (?:own )?(?:problem|question)|the other (?:one|problem)|earlier (?:one|problem)|previous (?:one|problem)|back to|revisit)\b/i;
 
+const POINTS_TO_OWN = /\b(?:mine|my (?:one|equation|quadratic|expression|function|homework))\b/i;
+
+/**
+ * The student's shown work, verified against a problem stated earlier in the
+ * conversation by either side. `chain` is null when it solves none of them;
+ * `known` is how many such problems there were to try. The pinned problem is
+ * skipped: the caller has already tried it.
+ */
+function chainForEarlierProblem(rawText, context) {
+  let pinnedAnswer = null;
+  try {
+    const pinned = context.pinnedProblemTex ? parseCleanProblem(context.pinnedProblemTex) : null;
+    if (pinned && pinned.solution && pinned.solution.success) pinnedAnswer = String(pinned.solution.answer);
+  } catch (_) { /* no pin to skip */ }
+  const texts = [
+    ...(context.recentUserMessages || []),
+    ...(context.recentAssistantMessages || []),
+  ].map((m) => m && m.content).filter((c) => typeof c === 'string' && c.trim());
+  let known = 0;
+  for (let i = texts.length - 1; i >= 0; i--) {
+    // As typed in the math field: "\\(x^{2}\\)" is x^2.
+    const plain = stripLatexDelimiters(texts[i]).replace(/\^\{(-?\w+)\}/g, '^$1');
+    const statement = extractEquationAroundEquals(plain) || plain;
+    try {
+      const parsed = parseCleanProblem(statement);
+      if (!parsed.hasMath || !parsed.solution || !parsed.solution.success) continue;
+      if (pinnedAnswer != null && String(parsed.solution.answer) === pinnedAnswer) continue;
+      known += 1;
+      const chain = verifyDerivation(chainText(rawText), statement);
+      if (chain.verifiable && chain.targetSource === 'problem' && chain.valid && chain.answerCorrect) return { chain, known };
+    } catch (_) { /* not a problem statement */ }
+  }
+  return { chain: null, known };
+}
+
 /**
  * An earlier problem in the recent window that this answer is correct for,
  * other than the current target. Only stored problemInfo counts — never a
@@ -741,8 +829,30 @@ async function diagnose(observation, context = {}) {
       break;
     }
 
+    // A problem the tutor has since confirmed solved is finished, and its key
+    // with it. Walking back past the confirmation graded the student's NEXT
+    // message — a new word problem they were bringing — against the old key,
+    // stamped it incorrect, and two turns later awarded "Comeback! You fixed
+    // your mistake" for a mistake that never happened (live, 2026-11-26).
+    if (i < recentAI.length - 1 && recentAI.slice(i + 1).some((m) => m && m.problemResult === 'correct')) {
+      console.log('[Diagnose] The problem before the last confirmed solve is closed — not a grading target');
+      break;
+    }
+
+    // Math a turn only MENTIONS is not its key — a restated solution, a
+    // fraction inside a longer ask, a parallel example's equation ahead of a
+    // different question (poseStamp.asksForKey). Persist no longer stamps
+    // those; a stamp written before that rule is disowned here, and the
+    // re-parse below is held to the same rule. Owner session, 2026-11-25:
+    // "what is \(\frac{1}{3}\) of \(24\)?" keyed 0.3333 and rejected a
+    // correct 16.
+    const disowned = msg.problemInfo && msg.problemInfo.correctAnswer != null
+      && msg.problemInfo.source !== 'llm'
+      && stampIsMention(msg.content, msg.problemInfo.correctAnswer);
+    if (disowned) console.log(`[Diagnose] Stamp "${msg.problemInfo.correctAnswer}" keys math the turn only mentions — disowned`);
+
     // Fast path: read pre-computed metadata stored at persist time
-    if (msg.problemInfo && msg.problemInfo.correctAnswer != null) {
+    if (!disowned && msg.problemInfo && msg.problemInfo.correctAnswer != null) {
       problemInfo = {
         problemType: msg.problemInfo.type,
         correctAnswer: msg.problemInfo.correctAnswer,
@@ -766,7 +876,7 @@ async function diagnose(observation, context = {}) {
     // "Here's another for you: Solve 4x+3=27." so the fallback path
     // doesn't poison verification with a bogus correctAnswer.
     const result = parseCleanProblem(plainContent);
-    if (result.hasMath && result.solution?.success) {
+    if (result.hasMath && result.solution?.success && asksForKey(msg.content, result)) {
       problemInfo = {
         problemType: result.problem.type,
         correctAnswer: result.solution.answer,
@@ -794,7 +904,21 @@ async function diagnose(observation, context = {}) {
       const pinnedRoots = pinned?.solution?.success && Array.isArray(pinned.solution.roots)
         ? pinned.solution.roots
         : null;
-      if (pinnedRoots && pinnedRoots.length > 1) {
+      // The pin's root set may always CONFIRM. It may reject a pair only when
+      // the student is claiming the pin's solution. Under a tutor question,
+      // "two numbers joined by 'and'" is just as often the answer to THAT
+      // question — the factor pair the tutor asked for ("-7 and 2" for roots
+      // 7 and -2), or the pair for a parallel example ("-6 and 1", rejected
+      // against the homework problem's roots while the verifier affirmed it;
+      // owner session, 2026-11-25). Those fall through to the tiers that read
+      // the question.
+      const namesNoPinnedRoot = pinnedRoots && pinnedRoots.length > 1
+        && matchRootsInText(rawText, pinnedRoots, 0.01).length === 0;
+      const answersTutorQuestion = namesNoPinnedRoot && latestTurnAsksSomething
+        && !claimsRootsOf(rawText, context.pinnedProblemTex);
+      if (answersTutorQuestion) {
+        console.log('[Diagnose] Pair names no pinned root under a tutor question — the pin cannot reject it');
+      } else if (pinnedRoots && pinnedRoots.length > 1) {
         problemInfo = {
           problemType: pinned.problem.type,
           correctAnswer: pinned.solution.answer,
@@ -861,6 +985,45 @@ async function diagnose(observation, context = {}) {
         }
       }
     } catch (_) { /* fall through to the scan result */ }
+  }
+
+  // ── Step 1c: The student's own equation, when nothing is pinned ──
+  // Landing-page preview, 2026-12-06: the visitor typed "solve x^2 - 5x + 6 = 0",
+  // the tutor asked for two numbers that multiply to 6 and add to −5, and the
+  // visitor answered "x = 2 and x = 3" — every root, by name. Nothing was
+  // pinned, the newer tutor question retired the scan, and the reply told
+  // them "their sum is 5, not −5": a correct solution rejected because it was
+  // read as the answer to the sub-question.
+  //
+  // Affirm-only by construction: the target is set ONLY when the message
+  // assigns values to the equation's own variable and names every root of an
+  // equation the student wrote themselves in the last few turns. Anything
+  // short of that leaves the turn to the tiers that read the question.
+  if (!problemInfo && !context.pinnedProblemTex && statesRootSet(rawText)) {
+    try {
+      const own = (context.recentUserMessages || [])
+        .map((m) => (m && typeof m.content === 'string' ? m.content : ''))
+        .filter((c) => c && c !== rawText && c.includes('='))
+        .slice(-4)
+        .reverse();
+      for (const posed of own) {
+        const eq = (posed.match(/[-+(\d a-z^*/.)\\{}]*=[-+(\d a-z^*/.)\\{}]*/i) || [''])[0]
+          .replace(/^.*\b(?:solve|factor|find|simplify|is|for|of)\b/i, '').trim();
+        const parsed = eq ? parseCleanProblem(eq) : null;
+        const roots = parsed?.solution?.success && Array.isArray(parsed.solution.roots) ? parsed.solution.roots : null;
+        if (!roots || roots.length < 2 || !claimsRootsOf(rawText, eq)) continue;
+        if (matchRootsInText(rawText, roots, 0.01).length !== roots.length) continue;
+        console.log(`[Diagnose] Student named every root of their own equation "${eq}" — grading against it`);
+        problemInfo = {
+          problemType: parsed.problem.type,
+          correctAnswer: parsed.solution.answer,
+          roots,
+          steps: [],
+          content: eq,
+        };
+        break;
+      }
+    } catch (_) { /* no verdict from this tier */ }
   }
 
   // ── Step 2: Verify the answer ──
@@ -983,6 +1146,49 @@ async function diagnose(observation, context = {}) {
       isCorrect = true;
       correctAnswer = earlier.correctAnswer;
       verificationSource = 'earlier_problem';
+    }
+  }
+
+  // ── Step 2a.3: A rejection needs a target the student was answering ──
+  // A deterministic grader is exact about the problem it holds and knows
+  // nothing about whether the student was answering that problem. Every false
+  // rejection of 2026-11-25 was this: the grader was right about its problem
+  // and wrong about the question.
+  //
+  // Two targets need no second opinion, and get none — no wait, no model:
+  //   - the problem as posed: the key comes from the tutor's newest turn and
+  //     nothing else is on the board (or that turn IS what the board holds);
+  //   - the board problem, when the student claims its solution by name
+  //     ("x = …").
+  // Anything else was reached for — an older turn's key, the pin under an
+  // unrelated reply, a sub-question's key while a different problem sits on
+  // the board (the student who answers "16" to "what is 1/3 of 24?" has
+  // finished the problem, not failed the step). There the verifier, which
+  // reads the conversation and checks the board problem too, gets a veto: if
+  // it AFFIRMS the answer, the rejection is withdrawn. It can only lift a
+  // rejection — never create one, never touch an affirmation — and with no
+  // verifier verdict the rejection stands as before.
+  if (isCorrect === false && problemInfo && context.llmVerificationPromise
+    && ['solver', 'derivation', 'root_set'].includes(verificationSource)) {
+    const pin = context.pinnedProblemTex || null;
+    const posedOutright = latestTurn && problemInfo.content === latestTurn.content
+      && (!pin || statesPinnedMath(latestTurn.content, pin) || solvesLikePin(latestTurn.content, pin));
+    const claimsThePin = pin && problemInfo.content === pin && claimsRootsOf(rawText, pin);
+    if (!posedOutright && !claimsThePin) {
+      try {
+        const verdict = await context.llmVerificationPromise;
+        if (verdict && verdict.isCorrect === true) {
+          console.log(`[Diagnose] Dissent: ${verificationSource} rejected "${studentAnswer}" against ${problemInfo.correctAnswer}, a target the student may not have been answering; the verifier affirms (confidence: ${Number(verdict.confidence || 0).toFixed(2)}) — rejection withdrawn`);
+          isCorrect = true;
+          correctAnswer = verdict.modelAnswer || studentAnswer;
+          verificationSource = 'llm';
+          problemInfo = null;
+          multiRoot = null;
+          derivation = null;
+        }
+      } catch (err) {
+        console.error('[Diagnose] Dissent check failed:', err.message);
+      }
     }
   }
 

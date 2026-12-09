@@ -72,7 +72,7 @@ describe('one lesson, one greeting', () => {
     const idx = src.indexOf('activeCourseSessionId) {\n                console.log(\'[Chat] Course lesson active');
     expect(idx).toBeGreaterThan(-1);
     // The bail-out must come BEFORE the generic greeting request fires.
-    const greetingCall = src.indexOf("JSON.stringify({ isGreeting: true })");
+    const greetingCall = src.indexOf("JSON.stringify({ isGreeting: true, timezone: browserTimezone() })");
     expect(greetingCall).toBeGreaterThan(idx);
   });
 

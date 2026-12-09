@@ -31,14 +31,10 @@
         (function() {
           var backLink = document.getElementById('pricing-back');
           var backText = document.getElementById('pricing-back-text');
-          var isLoggedIn = document.cookie.indexOf('connect.sid') !== -1;
-          if (isLoggedIn) {
-            backLink.href = '/chat.html';
-            backText.textContent = 'Back to Chat';
-          } else {
-            backLink.href = '/';
-            backText.textContent = 'Back to Home';
-          }
+          // Signed out until the server says otherwise (initPricing, below). The
+          // session cookie is httpOnly, so it can never be read from here.
+          backLink.href = '/';
+          backText.textContent = 'Back to Home';
         })();
       </script>
       <h1 class="pricing-title">Simple Pricing. Serious Tutoring.</h1>
@@ -50,7 +46,7 @@
     <div class="billing-toggle" role="group" aria-label="Billing interval">
       <button type="button" class="billing-toggle-opt is-active" data-interval="month" aria-pressed="true">Monthly</button>
       <button type="button" class="billing-toggle-opt" data-interval="year" aria-pressed="false">
-        School Year <span class="billing-toggle-save">2 months free</span>
+        Annual <span class="billing-toggle-save">2 months free</span>
       </button>
     </div>
 
@@ -59,7 +55,7 @@
 
       <!-- Free Tier -->
       <div class="pricing-card" data-tier="free">
-        <div class="card-badge">Current</div>
+        <div class="card-badge" style="display:none">Current</div>
         <h2 class="card-plan-name">Free</h2>
         <div class="card-price">$0</div>
         <div class="card-period">forever &mdash; no credit card needed</div>
@@ -76,7 +72,7 @@
           <li class="feature-locked"><i class="fas fa-lock"></i> Unlimited uploads &amp; grading</li>
           <li class="feature-locked"><i class="fas fa-lock"></i> Full course enrollment</li>
         </ul>
-        <button class="card-cta card-cta-current" disabled>Your Current Plan</button>
+        <button class="card-cta card-cta-buy" id="free-cta" type="button">Start free</button>
       </div>
 
       <!-- Mathmatix+ -->
@@ -209,29 +205,41 @@
 
   <script>
   (function() {
-    var isLoggedIn = document.cookie.indexOf('connect.sid') !== -1;
-
-    // For unauthenticated visitors: make CTAs point to signup
-    if (!isLoggedIn) {
-      document.querySelectorAll('.card-cta-premium').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          window.location.href = '/signup.html';
-        });
+    // Who is looking at this page is the SERVER's answer (initPricing below).
+    // This used to test document.cookie for 'connect.sid' — an httpOnly cookie
+    // script can never see — so everyone was "signed out": a signed-in student
+    // pressing Get Mathmatix+ was sent to the signup page, and a visitor with
+    // no account was shown "Current" and "Your Current Plan" on the free card.
+    var signedIn = false;
+    var freeCta = document.getElementById('free-cta');
+    if (freeCta) {
+      freeCta.addEventListener('click', function() {
+        if (!signedIn) window.location.href = '/signup.html';
       });
+    }
+    function setupSignedOut() {
       var skipLink = document.querySelector('.pricing-skip-link');
       if (skipLink) {
         skipLink.href = '/signup.html';
         skipLink.textContent = 'Sign up free \u2014 14 days of everything, no card';
       }
-      return;
     }
 
     // Logged-in user flow: fetch billing status and update card states
     async function initPricing() {
       try {
-        const res = await csrfFetch('/api/billing/status', { credentials: 'include' });
+        // Plain fetch: csrfFetch treats a 401 as an expired session and
+        // sends the visitor to the login page, and a 401 here only means
+        // "no account yet".
+        const res = await fetch('/api/billing/status', { credentials: 'include' });
+        if (res.status === 401 || res.status === 403) { setupSignedOut(); return; }
         if (!res.ok) return;
         const data = await res.json();
+        signedIn = true;
+        var backLink = document.getElementById('pricing-back');
+        var backText = document.getElementById('pricing-back-text');
+        if (backLink) backLink.href = '/chat.html';
+        if (backText) backText.textContent = 'Back to Chat';
 
         if (data.billingEnabled === false) {
           document.querySelector('.pricing-page').innerHTML =
@@ -248,10 +256,10 @@
           if (tier === currentTier || (tier === 'unlimited' && currentTier === 'unlimited')) {
             card.classList.add('pricing-card-active');
             if (badge) { badge.textContent = 'Current'; badge.style.display = ''; }
-            if (cta) { cta.textContent = 'Your Current Plan'; cta.disabled = true; cta.classList.add('card-cta-current'); }
+            if (cta) { cta.textContent = 'Your Current Plan'; cta.disabled = true; cta.classList.remove('card-cta-buy'); cta.classList.add('card-cta-current'); }
           } else if (tier === 'free' && currentTier !== 'free') {
             if (badge && badge.textContent === 'Current') badge.style.display = 'none';
-            if (cta) { cta.textContent = 'Free Tier'; cta.disabled = true; }
+            if (cta) { cta.textContent = 'Free Tier'; cta.disabled = true; cta.classList.remove('card-cta-buy'); cta.classList.add('card-cta-current'); }
           }
         });
 
@@ -347,6 +355,8 @@
     // Handle buy button for logged-in users
     document.querySelectorAll('.card-cta-premium').forEach(btn => {
       btn.addEventListener('click', async function() {
+        // No account yet: checkout needs one. Sign up first (the trial starts there).
+        if (!signedIn) { window.location.href = '/signup.html'; return; }
         const pack = this.dataset.pack;
         if (!pack) return;
         this.disabled = true;

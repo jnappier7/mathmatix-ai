@@ -125,6 +125,7 @@ const nudgeRoutes = require('../routes/nudges');
 // masteryChat: REMOVED — mastery mode consolidated into /api/chat with { mastery: true }
 const reviewRoutes = require('../routes/review');
 const teacherResourceRoutes = require('../routes/teacherResources');
+const classImageRoutes = require('../routes/classImage');
 const settingsRoutes = require('../routes/settings');
 const emailRoutes = require('../routes/email');
 const gradeWorkRoutes = require('../routes/gradeWork');
@@ -221,6 +222,12 @@ function registerRoutes(app, { authLimiter, signupLimiter }) {
     // DESMOS_API_KEY: the SAT test's graphing calculator. 'off' falls back to
     // the scientific calculator, so like foundingSchool it never sets `status`.
     checks.desmos = require('../utils/desmos').desmosReport();
+    // Teacher-upload storage, by OBSERVATION (a signed read + real upload
+    // outcomes), not key presence — a mistyped credential passes every presence
+    // check and fails every upload. 'off' and 'unconfirmed' are notes; 'error'
+    // degrades (a 200), since uploads are refused but tutoring is untouched.
+    checks.storage = require('../utils/cloudStorage').storageReport();
+    if (checks.storage.status === 'error' && status === 'healthy') status = 'degraded';
     // Deliberately 'degraded', never 'unhealthy'. 'degraded' is a 200 below, so
     // Render keeps routing here — a verifier grading without independence is a
     // quality problem, and answering 503 would turn it into an outage.
@@ -339,9 +346,12 @@ function registerRoutes(app, { authLimiter, signupLimiter }) {
   app.use('/api/avatars', isAuthenticated, avatarRoutes);
   app.use('/api/avatar', isAuthenticated, avatarRoutes);
   app.use('/api/cosmetics', isAuthenticated, cosmeticsRoutes);
+  app.use('/api/class-image', isAuthenticated, classImageRoutes); // class pictures (teacher/admin write, enrolled students read)
 
   // Public API routes (no auth required)
   app.use('/api/waitlist', waitlistRoutes);
+  // Contact form for people with no account (teacher requests, school licences).
+  app.use('/api/contact', require('../routes/contact'));
   app.use('/api/demo', demoRoutes);
   app.use('/api/trial-chat', trialChatLimiter, trialChatRoutes);
   app.use('/api/quiz', quizLimiter, quizRoutes);
@@ -440,7 +450,9 @@ function registerRoutes(app, { authLimiter, signupLimiter }) {
   // beyond Render's own env-save restart. no-store: flips apply on next load.
   app.get('/api/features.js', (req, res) => {
     res.set('Content-Type', 'application/javascript');
-    res.set('Cache-Control', 'no-store');
+    // private: workBoard can differ per account (WORK_BOARD_PREVIEW), so no
+    // shared cache may ever hand one user's flags to another.
+    res.set('Cache-Control', 'private, no-store');
     res.send(buildFeaturesScript());
   });
   // "Scan with your phone" desktop endpoints (session-authed). The public
@@ -986,13 +998,18 @@ function registerHtmlRoutes(app) {
   app.get('/act-practice-test', actPracticePage);
   app.get('/act-practice-test.html', actPracticePage);
   app.get('/act', (req, res) => res.redirect(302, '/act-practice-test'));
+  // The visual library: every picture and interactive Mathmatix draws itself (utils/visualLibrary.js).
+  // The page is static; its list (/api/images/library) needs a signed-in user.
+  app.get(['/visual-library', '/visuals'], (req, res) => res.sendFile(path.join(publicDir, 'visual-library.html')));
+
   // Mathmatix Arcade: the one front door to every game (utils/liveDrill/arcade.js). Public.
   app.get(['/arcade', '/games', '/arcade.html'], (req, res) => res.sendFile(path.join(publicDir, 'arcade.html')));
   // Live Two-Minute Drill. /play is what goes on the board; the host screen is teachers only.
   app.get(['/play', '/play.html'], (req, res) => res.sendFile(path.join(publicDir, 'play.html')));
   // Solo practice: a course's games on one page, no host, no account (utils/liveDrill/solo.js).
+  // /drill/skills is the skill bank (utils/liveDrill/catalog.js): any catalog skill, ?skill=<skillId>.
   app.get(['/drill', '/drill/:hub'], (req, res, next) => {
-    if (req.params.hub && !Object.hasOwn(liveDrillSolo.HUBS, req.params.hub)) return next();
+    if (req.params.hub && req.params.hub !== liveDrillSolo.SKILLS_HUB && !Object.hasOwn(liveDrillSolo.HUBS, req.params.hub)) return next();
     res.sendFile(path.join(publicDir, 'drill.html'));
   });
   app.get(['/live-drill', '/live-drill-host.html'], isAuthenticated, isTeacher,

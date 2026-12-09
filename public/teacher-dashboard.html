@@ -6100,7 +6100,9 @@
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div>
             <label style="font-size:0.85em;font-weight:600;display:block;margin-bottom:4px;">Skill / Topic</label>
-            <input type="text" id="pp-skill-input" placeholder="e.g. fractions, linear-equations" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:0.9em;" />
+            <input type="text" id="pp-skill-input" autocomplete="off" placeholder="Type a topic, e.g. fractions, slope, parent functions" aria-describedby="pp-skill-hint" style="width:100%;padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:0.9em;" />
+            <div id="pp-skill-hint" style="font-size:0.8em;color:#666;margin-top:6px;">Type a topic, then tick the skills to print (up to 4).</div>
+            <div id="pp-skill-matches" role="group" aria-label="Matching skills" style="display:flex;flex-direction:column;gap:2px;margin-top:6px;max-height:190px;overflow-y:auto;"></div>
           </div>
           <div style="display:flex;gap:12px;">
             <div style="flex:1;">
@@ -6161,8 +6163,90 @@
       modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('is-visible'); });
     }
 
-    async function downloadTierPDF(skillId, tier, count, answerKey, btnEl) {
-      const params = new URLSearchParams({ skillId, tier, count });
+    // ── Topic → skills. The box takes a TOPIC; a pack is only ever built from
+    // catalog skills the teacher ticked here. Sending the typed text as a skill
+    // id is how "functions" printed a sheet of fraction arithmetic.
+    const skillInput = document.getElementById('pp-skill-input');
+    const matchesEl = document.getElementById('pp-skill-matches');
+    const hintEl = document.getElementById('pp-skill-hint');
+    const MAX_SKILLS = 4;
+    const picked = new Map(); // skillId -> displayName, survives a new search
+    let searchTimer = null;
+    let searchSeq = 0;
+
+    function setHint(text, isError) {
+      if (!hintEl) return;
+      hintEl.textContent = text;
+      hintEl.style.color = isError ? '#d32f2f' : '#666';
+    }
+
+    function renderMatches(skills) {
+      if (!matchesEl) return;
+      matchesEl.textContent = '';
+      // Ticked skills stay listed even when the current search no longer finds them.
+      const rows = [...picked].map(([skillId, displayName]) => ({ skillId, displayName }));
+      for (const sk of skills) if (!picked.has(sk.skillId)) rows.push(sk);
+
+      for (const sk of rows) {
+        const label = document.createElement('label');
+        label.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:0.9em;';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = sk.skillId;
+        box.checked = picked.has(sk.skillId);
+        box.addEventListener('change', () => {
+          if (box.checked) {
+            if (picked.size >= MAX_SKILLS) { box.checked = false; setHint(`A pack holds up to ${MAX_SKILLS} skills.`, true); return; }
+            picked.set(sk.skillId, sk.displayName);
+          } else {
+            picked.delete(sk.skillId);
+          }
+          setHint(picked.size ? `${picked.size} skill${picked.size === 1 ? '' : 's'} selected.` : 'Tick the skills to print (up to 4).');
+        });
+        const name = document.createElement('span');
+        name.style.flex = '1';
+        name.textContent = sk.displayName;
+        label.append(box, name);
+        const meta = [sk.grade ? `Grade ${sk.grade}` : sk.gradeBand, sk.problemCount ? `${sk.problemCount} problems` : '']
+          .filter(Boolean).join(' · ');
+        if (meta) {
+          const m = document.createElement('span');
+          m.style.cssText = 'font-size:0.8em;color:#666;white-space:nowrap;';
+          m.textContent = meta;
+          label.append(m);
+        }
+        matchesEl.append(label);
+      }
+    }
+
+    async function searchTopic() {
+      const q = (skillInput?.value || '').trim();
+      const seq = ++searchSeq;
+      if (q.length < 2) { renderMatches([]); if (!picked.size) setHint('Type a topic, then tick the skills to print (up to 4).'); return; }
+      try {
+        const resp = await fetch(`/api/practice-pack/class-topic-search?${new URLSearchParams({ q })}`, { credentials: 'include' });
+        if (!resp.ok) throw new Error('Search failed');
+        const data = await resp.json();
+        if (seq !== searchSeq) return; // a newer keystroke already answered
+        renderMatches(data.skills || []);
+        if ((data.skills || []).length === 0) setHint(`No skills match "${q}". Try a different word.`, true);
+        else setHint(picked.size ? `${picked.size} skill${picked.size === 1 ? '' : 's'} selected.` : 'Tick the skills to print (up to 4).');
+      } catch (err) {
+        if (seq !== searchSeq) return;
+        console.error('[PracticePack] Topic search failed:', err);
+        setHint('Could not search skills. Try again.', true);
+      }
+    }
+
+    if (skillInput) {
+      skillInput.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(searchTopic, 250);
+      });
+    }
+
+    async function downloadTierPDF(skillIds, tier, count, answerKey) {
+      const params = new URLSearchParams({ skillIds: skillIds.join(','), tier, count });
       if (answerKey) params.set('answerKey', 'true');
 
       const resp = await fetch(`/api/practice-pack/class-generate-pdf?${params}`, { credentials: 'include' });
@@ -6172,7 +6256,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `class-pack-${skillId}-${tier}-${Date.now()}.pdf`;
+      a.download = `class-pack-${skillIds[0].replace(/[^\w.-]+/g, '-')}-${tier}-${Date.now()}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -6180,17 +6264,19 @@
     }
 
     function getModalValues() {
-      const skillId = document.getElementById('pp-skill-input')?.value?.trim();
+      const skillIds = [...picked.keys()];
       const count = document.getElementById('pp-modal-count')?.value || '8';
       const tier = document.getElementById('pp-modal-tier')?.value || 'onLevel';
       const answerKey = document.getElementById('pp-modal-answer-key')?.checked;
-      return { skillId, count, tier, answerKey };
+      return { skillIds, count, tier, answerKey };
     }
+
+    const PICK_FIRST = 'Type a topic and tick at least one skill.';
 
     if (generateBtn) {
       generateBtn.addEventListener('click', async () => {
-        const { skillId, count, tier, answerKey } = getModalValues();
-        if (!skillId) { statusEl.textContent = 'Please enter a skill ID.'; statusEl.style.color = '#d32f2f'; return; }
+        const { skillIds, count, tier, answerKey } = getModalValues();
+        if (!skillIds.length) { statusEl.textContent = PICK_FIRST; statusEl.style.color = '#d32f2f'; return; }
 
         generateBtn.disabled = true;
         generateBtn.textContent = 'Generating...';
@@ -6198,7 +6284,7 @@
         statusEl.style.color = '#4a6cf7';
 
         try {
-          await downloadTierPDF(skillId, tier, count, answerKey, generateBtn);
+          await downloadTierPDF(skillIds, tier, count, answerKey);
           statusEl.textContent = 'PDF downloaded!';
           statusEl.style.color = '#2e7d32';
         } catch (err) {
@@ -6214,8 +6300,8 @@
 
     if (generateAllBtn) {
       generateAllBtn.addEventListener('click', async () => {
-        const { skillId, count, answerKey } = getModalValues();
-        if (!skillId) { statusEl.textContent = 'Please enter a skill ID.'; statusEl.style.color = '#d32f2f'; return; }
+        const { skillIds, count, answerKey } = getModalValues();
+        if (!skillIds.length) { statusEl.textContent = PICK_FIRST; statusEl.style.color = '#d32f2f'; return; }
 
         generateAllBtn.disabled = true;
         generateAllBtn.textContent = 'Generating 3 tiers...';
@@ -6227,7 +6313,7 @@
         try {
           for (const tier of tiers) {
             statusEl.textContent = `Generating ${tier === 'below' ? 'Approaching' : tier === 'onLevel' ? 'On Level' : 'Advanced'} tier (${completed + 1}/3)...`;
-            await downloadTierPDF(skillId, tier, count, answerKey, generateAllBtn);
+            await downloadTierPDF(skillIds, tier, count, answerKey);
             completed++;
           }
           statusEl.textContent = 'All 3 PDFs downloaded!';
@@ -6245,7 +6331,7 @@
   })();
   </script>
 
-  <script src="/dist/js/teacher-js2.fc98644d.js"></script>
+  <script src="/dist/js/teacher-js2.5f579b82.js"></script>
   <link rel="stylesheet" href="/css/teacher-activities.css?v=20260923a">
   <script defer src="/js/teacher-activities.js?v=20261014"></script>
 </body>

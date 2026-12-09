@@ -888,6 +888,7 @@ router.get('/my-calculator-access', isAuthenticated, isStudent, async (req, res)
 // ============================================
 const EnrollmentCode = require('../models/enrollmentCode');
 const liveDrillSolo = require('../utils/liveDrill/solo');
+const { classLook } = require('../utils/classDetails');
 
 router.post('/join-class', isAuthenticated, isStudent, async (req, res) => {
     try {
@@ -992,7 +993,7 @@ router.get('/my-classes', isAuthenticated, isStudent, async (req, res) => {
         res.set('Cache-Control', 'no-store');
         const classes = await EnrollmentCode.find(
             { 'enrolledStudents.studentId': req.user._id, isActive: { $ne: false } },
-            '_id className period mathCourse gradeLevel schoolYear teacherId enrolledStudents.$'
+            '_id className period mathCourse gradeLevel schoolYear color image.updatedAt teacherId enrolledStudents.$'
         ).sort({ createdAt: -1 }).lean();
         const teacherIds = [...new Set(classes.map((c) => String(c.teacherId)).filter(Boolean))];
         const teachers = teacherIds.length
@@ -1010,6 +1011,7 @@ router.get('/my-classes', isAuthenticated, isStudent, async (req, res) => {
                     period: c.period || null,
                     mathCourse: c.mathCourse || null,
                     gradeLevel: c.gradeLevel || null,
+                    ...classLook(c),
                     teacherName: nameOf.get(String(c.teacherId)) || 'Teacher',
                     joinedAt: (c.enrolledStudents && c.enrolledStudents[0] && c.enrolledStudents[0].enrolledAt) || null,
                     drills: hub ? { hub: hub.id, title: hub.title, games: hub.games, url: `/drill/${hub.id}` } : { hub: null, url: '/drill' },

@@ -182,9 +182,53 @@
 
   // Render mixed prose + inline math: words become wrapping text nodes, math
   // fragments become KaTeX spans. Falls back to plain text if no math is found.
+  // A sentence written as \text{words} math \text{words}: the groups are the
+  // words and EVERYTHING between them is math, typeset whole. The token
+  // matcher below reads "\theta = 0" as a symbol and then the loose text
+  // "= 0", and "(\cos\theta, \sin\theta)" as four pieces.
+  var TEXT_GROUP = /\\text\s*\{([^{}]*)\}/g;
+  function renderTextAndMath(target, tex, katex) {
+    var doc = target.ownerDocument;
+    var last = 0; var m;
+    function math(run) {
+      var frag = run.trim();
+      if (!frag) return;
+      var span = doc.createElement('span');
+      if (katex && typeof katex.render === 'function') {
+        try { katex.render(frag, span, { throwOnError: false, displayMode: false }); }
+        catch (_) { span.textContent = detex(frag); }
+      } else { span.textContent = detex(frag); }
+      target.appendChild(span);
+    }
+    TEXT_GROUP.lastIndex = 0;
+    while ((m = TEXT_GROUP.exec(tex)) !== null) {
+      math(tex.slice(last, m.index));
+      target.appendChild(doc.createTextNode(m[1]));
+      last = m.index + m[0].length;
+    }
+    math(tex.slice(last));
+  }
+  // …but only when what sits between the groups IS math: no bare words, and
+  // braces that balance (a \frac{3 \text{ cups}}{…} is not such a sentence).
+  function isTextAndMath(tex) {
+    TEXT_GROUP.lastIndex = 0;
+    if (!TEXT_GROUP.test(tex)) return false;
+    var between = tex.replace(TEXT_GROUP, '\u0000').split('\u0000');
+    return between.every(function (run) {
+      var depth = 0;
+      for (var i = 0; i < run.length; i++) {
+        if (run[i] === '{') depth++;
+        else if (run[i] === '}' && --depth < 0) return false;
+      }
+      if (depth !== 0) return false;
+      return !/[A-Za-z]{4,}/.test(run.replace(/\\[a-zA-Z]+/g, ' '));
+    });
+  }
+
   function renderProseWithMath(target, tex, katex) {
     var doc = target.ownerDocument;
     target.textContent = '';
+    if (isTextAndMath(tex)) { renderTextAndMath(target, tex, katex); return; }
     var last = 0; var m; var found = false;
     INLINE_MATH.lastIndex = 0;
     while ((m = INLINE_MATH.exec(tex)) !== null) {
@@ -192,8 +236,17 @@
         var run = proseRunClean(tex.slice(last, m.index));
         if (run) target.appendChild(doc.createTextNode(run));
       }
-      var span = doc.createElement('span');
       var frag = m[0].replace(/^\$|\$$/g, '');
+      // A \text{…} run inside a sentence IS the sentence: plain, wrapping
+      // words, not a KaTeX span (which never wraps).
+      var words = frag.match(/^\\text\s*\{([^{}]*)\}$/);
+      if (words) {
+        target.appendChild(doc.createTextNode(words[1]));
+        found = true;
+        last = m.index + m[0].length;
+        continue;
+      }
+      var span = doc.createElement('span');
       if (katex && typeof katex.render === 'function') {
         try { katex.render(frag, span, { throwOnError: false, displayMode: false }); }
         catch (_) { span.textContent = m[0]; }
@@ -209,17 +262,99 @@
     if (!found) target.textContent = unwrapText(tex);   // pure prose, no math
   }
 
-  function typeset(target, latex) {
+  // ── lining the work up on the relation sign ────────────────────────────
+  // A teacher writing a solve keeps every "=" in one column, so the eye can
+  // run down what changed on each side. To do that the card needs each line
+  // as three pieces — left side, the sign, right side — which the stylesheet
+  // then places in three shared columns (living-workspace.css, "lined up on
+  // the sign"). This finds the FIRST relation at the top level of a line.
+  //
+  // It answers null — "typeset this line whole" — whenever a clean split is
+  // not certain: a multi-line environment, an alignment tab, a relation that
+  // only appears inside a group, a fence or brackets, a two-character ASCII
+  // operator (<=, =>, ->, !=). A line left whole is merely not lined up; a
+  // line split in the wrong place would be wrong math on the student's page.
+  var REL_COMMANDS = {
+    le: 1, leq: 1, leqslant: 1, lt: 1, ge: 1, geq: 1, geqslant: 1, gt: 1,
+    ne: 1, neq: 1, approx: 1,
+  };
+  var REL_CHARS = '=<>\u2264\u2265\u2260\u2248';
+  function splitRelation(tex) {
+    var t = String(tex == null ? '' : tex);
+    if (!t || /\\begin|\\\\|&|\\not(?![a-zA-Z])/.test(t)) return null;
+    var brace = 0, fence = 0, paren = 0;
+    for (var i = 0; i < t.length; i++) {
+      var c = t.charAt(i);
+      var at = i, len = 1, isRel = false;
+      if (c === '\\') {
+        var m = /^\\([a-zA-Z]+)/.exec(t.slice(i));
+        if (!m) { i++; continue; }                 // \{  \,  \%  — an escaped char
+        var name = m[1];
+        len = m[0].length;
+        i += len - 1;
+        if (name === 'left') fence++;
+        else if (name === 'right') fence = Math.max(0, fence - 1);
+        else if (REL_COMMANDS[name] === 1) isRel = true;
+      } else if (c === '{') brace++;
+      else if (c === '}') brace = Math.max(0, brace - 1);
+      else if (c === '(' || c === '[') paren++;
+      else if (c === ')' || c === ']') paren = Math.max(0, paren - 1);
+      else if (REL_CHARS.indexOf(c) !== -1) isRel = true;
+      if (!isRel || brace || fence || paren) continue;
+      if (len === 1) {
+        var prev = t.charAt(at - 1), next = t.charAt(at + 1);
+        if ('=<>'.indexOf(next) !== -1 && next !== '') return null;      // <=  =>  ==
+        if (prev === '!' || prev === '-' || prev === ':') return null;   // !=  ->  :=
+      }
+      var lhs = t.slice(0, at).trim();
+      var rhs = t.slice(at + len).trim();
+      if (!rhs) return null;                       // "x =" — nothing to line up yet
+      return { lhs: lhs, rel: t.slice(at, at + len), rhs: rhs };
+    }
+    return null;
+  }
+
+  // Typeset a line as its three pieces. All-or-nothing: if any piece fails to
+  // parse on its own, the caller typesets the whole line the ordinary way.
+  function renderAligned(target, parts, katex) {
+    var doc = target.ownerDocument;
+    var made = [];
+    var spec = [['lws-eq-lhs', parts.lhs], ['lws-eq-rel', parts.rel], ['lws-eq-rhs', parts.rhs]];
+    for (var i = 0; i < spec.length; i++) {
+      var span = doc.createElement('span');
+      span.className = spec[i][0];
+      if (spec[i][1]) {
+        try { katex.render(spec[i][1], span, { throwOnError: false, displayMode: false }); }
+        catch (_) { return false; }
+        if (span.querySelector('.katex-error')) return false;
+      }
+      made.push(span);
+    }
+    target.textContent = '';
+    made.forEach(function (n) { target.appendChild(n); });
+    target.className += ' is-eq';
+    return true;
+  }
+
+  // `align` — line this up on its relation sign with the rest of the card.
+  function typeset(target, latex, align) {
     var katex = root.katex;
     var tex = cleanLatex(latex);
     if (looksLikeProse(tex)) {
       target.className += ' lws-dv-prose';
-      var whole = tex.trim().match(/^\\text\s*\{[\s\S]*\}$/);   // a pure \text{…} sentence
+      // A pure \text{…} sentence — ONE group. A greedy match here also took
+      // "\text{Subtract } 2x \text{ from both sides}" for one group and
+      // printed the second "\text" at the student as words.
+      var whole = tex.trim().match(/^\\text\s*\{[^{}]*\}$/);
       if (whole) target.textContent = unwrapText(tex);
       else renderProseWithMath(target, tex, katex);            // prose w/ inline math (\frac…)
       return;
     }
     if (katex && typeof katex.render === 'function') {
+      if (align) {
+        var parts = splitRelation(tex);
+        if (parts && renderAligned(target, parts, katex)) return;
+      }
       try {
         katex.render(tex, target, { throwOnError: false, displayMode: false });
         if (!target.querySelector('.katex-error')) return;
@@ -655,7 +790,7 @@
     var pstate = d.createElement('span'); pstate.className = 'lws-card-state'; pstate.textContent = '✓ Solved';
     eyebrow.appendChild(plab); eyebrow.appendChild(pstate);
     var ptex = d.createElement('div'); ptex.className = 'lws-card-problem';
-    typeset(ptex, entry.problemTex);
+    typeset(ptex, entry.problemTex, true);
     problem.appendChild(eyebrow); problem.appendChild(ptex);
     var lines = d.createElement('div'); lines.className = 'lws-card-body';
     card.appendChild(problem); card.appendChild(lines);
@@ -790,7 +925,7 @@
     var state = d.createElement('span'); state.className = 'lws-card-state'; state.textContent = '✓ Solved';
     eyebrow.appendChild(lab); eyebrow.appendChild(state);
     var body = d.createElement('div'); body.className = 'lws-card-problem';
-    typeset(body, latex);
+    typeset(body, latex, true);
     this.el.problem.appendChild(eyebrow);
     this.el.problem.appendChild(body);
     this.el.card.style.display = '';
@@ -829,12 +964,18 @@
     // its line now that an operation shares a row with the step it produced.
     if (row.ordinals && row.ordinals.length) wrap.setAttribute('data-lws-ord', row.ordinals.join(' '));
 
+    // FILL-INS ARE RETIRED (owner 2026-11-28: "weird and don't really work").
+    // No new board has one; a board saved before that may. It is not drawn —
+    // a box nobody can fill is worse than no line — but it was still counted
+    // by the caller, so the lines after it keep the numbers the tutor's
+    // "look at step N" refers to.
+    if (kind === 'scaffold') return;
+
     var spine = d.createElement('div'); spine.className = 'lws-step-spine';
     var node = d.createElement('span'); node.className = 'lws-step-node';
     node.setAttribute('aria-hidden', 'true');
     if (kind === 'solution') { node.textContent = '✓'; node.className += ' is-answer'; }
     else if (kind === 'visual') node.textContent = '◈';
-    else if (kind === 'scaffold') node.textContent = '?';
     else if (kind === 'example') node.textContent = '↗';
     else if (kind === 'operation') node.textContent = '↳';
     else node.textContent = String(++ctx.stepNo);   // an actual worked step
@@ -861,15 +1002,9 @@
     } else if (kind === 'visual') {
       this._addBlock(element, main, blockSink);
     } else {
-      // Scaffold blanks (\boxed{}) are tappable (owner call, 2026-07-28 —
-      // interactive again, but through the StudentMove contract this time:
-      // tap → type → 'lws:blank-submit' event → chat-workspace POSTs it to
-      // /api/student-moves?tutor=true, the SAME pipe as a typed answer. The
-      // 2026-07-25 removal was of inputs that submitted through a side door
-      // chat had no concept of; this lane the tutor fully understands.)
       var tex = d.createElement('div'); tex.className = 'lws-step-tex';
       var latex = element.semantic && element.semantic.latex;
-      typeset(tex, latex);
+      typeset(tex, latex, true);
       main.appendChild(tex);
       var caption = element.semantic && element.semantic.caption;
       if (caption) {
@@ -878,107 +1013,14 @@
       }
       if (kind === 'solution') {
         var badge = d.createElement('span'); badge.className = 'lws-step-answer-badge'; badge.textContent = 'Answer';
-        main.appendChild(badge);
+        // On a lined-up answer the badge rides beside the right-hand side —
+        // as a child of `main` it would take a row of its own in the grid.
+        (tex.querySelector('.lws-eq-rhs') || main).appendChild(badge);
       }
-      if (latex && /\\boxed/.test(String(latex))) this._wireBlanks(wrap, tex, String(latex));
     }
 
     wrap.appendChild(main);
     (target || this.el.lines).appendChild(wrap);
-  };
-
-  // Make each rendered \boxed{} in a scaffold line a real input affordance.
-  // KaTeX renders \boxed as a span.fbox; if that markup ever changes, the
-  // fallback chip below still gives the row a working entry point.
-  DerivationView.prototype._wireBlanks = function (row, texEl, latex) {
-    var d = this.doc;
-    var boxes = toArray(texEl.querySelectorAll('.fbox'));
-    var self = this;
-
-    function submit(blankIndex, value, paint) {
-      value = String(value == null ? '' : value).trim();
-      if (!value) return;
-      paint(value);
-      var ev;
-      try {
-        ev = new CustomEvent('lws:blank-submit', {
-          bubbles: true,
-          detail: { stepTex: latex, blankIndex: blankIndex, value: value, row: row, paint: paint },
-        });
-      } catch (_) { return; }
-      row.dispatchEvent(ev);
-    }
-
-    function arm(box, blankIndex) {
-      box.classList.add('lws-blank');
-      box.setAttribute('role', 'button');
-      box.setAttribute('tabindex', '0');
-      box.setAttribute('aria-label', 'Fill in this blank');
-      function open() {
-        if (box.querySelector('input')) return;
-        var inp = d.createElement('input');
-        inp.className = 'lws-blank-input';
-        inp.setAttribute('aria-label', 'Your value for this blank');
-        inp.maxLength = 30;
-        box.textContent = '';
-        box.appendChild(inp);
-        inp.focus();
-        inp.addEventListener('keydown', function (e) {
-          // Without this, the Enter bubbles to the box's own keydown handler,
-          // which re-opens an empty input over the value just painted.
-          e.stopPropagation();
-          if (e.key === 'Enter') {
-            submit(blankIndex, inp.value, function (v) {
-              box.textContent = v;
-              box.classList.add('lws-blank-pending');
-            });
-          }
-          if (e.key === 'Escape') { box.textContent = ''; box.classList.remove('lws-blank-pending'); }
-        });
-      }
-      box.addEventListener('click', open);
-      box.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    }
-
-    if (boxes.length) {
-      for (var i = 0; i < boxes.length; i++) arm(boxes[i], i);
-      return;
-    }
-    // Fallback: KaTeX markup not found — append a chip that opens an inline
-    // input for the FIRST blank so the affordance never silently dies.
-    //
-    // It goes into the tex element's COLUMN, never onto `row` itself. `.lws-step`
-    // is a two-track grid (26px spine | 1fr content) and `main` is appended by
-    // the caller AFTER this runs, so a chip parented to the row takes the content
-    // track and auto-placement drops `main` into the 26px spine track on the next
-    // grid row — where `overflow-wrap: anywhere` breaks the step one character
-    // per line. That is the vertical "d/e/t/(/A/)" column in the 2026-08-23
-    // production screenshot, and it only ever appears alongside this chip.
-    var chip = d.createElement('button');
-    chip.className = 'lws-blank-chip';
-    chip.type = 'button';
-    chip.textContent = 'Fill in the blank';
-    chip.addEventListener('click', function () {
-      if (row.querySelector('.lws-blank-input')) return;
-      var inp = d.createElement('input');
-      inp.className = 'lws-blank-input';
-      inp.setAttribute('aria-label', 'Your value for the blank');
-      inp.maxLength = 30;
-      chip.replaceWith(inp);
-      inp.focus();
-      inp.addEventListener('keydown', function (e) {
-        e.stopPropagation();
-        if (e.key === 'Enter') {
-          submit(0, inp.value, function (v) {
-            var done = d.createElement('span');
-            done.className = 'lws-blank lws-blank-pending';
-            done.textContent = v;
-            inp.replaceWith(done);
-          });
-        }
-      });
-    });
-    (texEl.parentNode || row).appendChild(chip);
   };
 
   // A graph / image / geometry block, framed and captioned so it reads as a
@@ -1125,14 +1167,28 @@
     c.hidden = !t;
   };
 
+  // Newest line in view. One exception: a last block taller than the window
+  // (a tile mat in a phone's dock) is shown from its TOP — scrolled to the end,
+  // the student met the tray and the buttons with the tiles themselves off
+  // the top of the card.
   DerivationView.prototype._scrollToEnd = function () {
     var s = this.el.scroll;
-    try { s.scrollTop = s.scrollHeight; } catch (_) {}
+    try {
+      s.scrollTop = s.scrollHeight;
+      var last = this.el.lines && this.el.lines.lastElementChild;
+      if (!last || !s.clientHeight || last.offsetHeight <= s.clientHeight) return;
+      var head = this.el.problem;
+      var pinned = head && !head.hidden && typeof getComputedStyle === 'function'
+        && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
+      var top = last.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop - pinned;
+      if (top < s.scrollTop) s.scrollTop = Math.max(0, top);
+    } catch (_) {}
   };
 
   DerivationView.classify = classify;
   DerivationView.groupRows = groupRows;
   DerivationView.cleanLatex = cleanLatex;
+  DerivationView.splitRelation = splitRelation;
   DerivationView.detex = detex;
   DerivationView.looksLikeProse = looksLikeProse;
   DerivationView.unwrapText = unwrapText;
@@ -1141,5 +1197,5 @@
   DerivationView.assistanceSummary = assistanceSummary;
   DerivationView.MAX_ARCHIVE = MAX_ARCHIVE;
   LWS.DerivationView = DerivationView;
-  if (typeof module !== 'undefined' && module.exports) module.exports = { DerivationView: DerivationView, classify: classify, groupRows: groupRows, cleanLatex: cleanLatex, detex: detex, looksLikeProse: looksLikeProse, unwrapText: unwrapText, freshNodes: freshNodes, hasSolution: hasSolution, assistanceSummary: assistanceSummary, MAX_ARCHIVE: MAX_ARCHIVE };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { DerivationView: DerivationView, classify: classify, groupRows: groupRows, cleanLatex: cleanLatex, splitRelation: splitRelation, detex: detex, looksLikeProse: looksLikeProse, unwrapText: unwrapText, freshNodes: freshNodes, hasSolution: hasSolution, assistanceSummary: assistanceSummary, MAX_ARCHIVE: MAX_ARCHIVE };
 })(typeof self !== 'undefined' ? self : this);

@@ -65,6 +65,15 @@ test('unguarded follow-ups never grow (ratchet)', () => {
   expect(summary.byContext.followup.unguarded).toBeLessThanOrEqual(KNOWN_UNGUARDED_FOLLOWUPS);
 });
 
+// A session row is a turn where the question in play had moved. The graders may
+// abstain there (most of these need the verifier), but a deterministic verdict
+// must never be a rejection of a right answer.
+test('sessions: no deterministic grader rejects a right answer', () => {
+  const sessions = results.filter(r => r.context.startsWith('session'));
+  expect(sessions.length).toBeGreaterThan(50);
+  expect(sessions.filter(r => r.outcome === 'FALSE_REJECT').map(r => `${r.id} [${r.context}] ${JSON.stringify(r.answer)} via ${r.source}`)).toEqual([]);
+});
+
 test('the corpus actually exercised the graders', () => {
   expect(summary.overall.n).toBeGreaterThan(1000);
   // Coverage is measured, not asserted beyond a floor — a drop means a grader

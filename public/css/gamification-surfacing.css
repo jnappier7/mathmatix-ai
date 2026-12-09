@@ -21,7 +21,11 @@
 /* Combo counter chip near the input bar. Appears at rung 2+. */
 .combo-chip {
   position: fixed;
-  bottom: 96px;
+  /* Just ABOVE the composer, wherever the composer ends (--mm-composer-top is
+     its top edge measured from the bottom of the screen, published by
+     mobile-poster-chat.js). The old flat 96px / 84px put the chip squarely on
+     the send button on a phone (owner's screenshot, 2026-11-28). */
+  bottom: calc(var(--mm-composer-top, 200px) + 8px);
   right: 24px;
   z-index: 850;
   display: inline-flex;
@@ -57,7 +61,7 @@
 .combo-chip.combo-reduced { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
 
 @media (max-width: 480px) {
-  .combo-chip { bottom: 84px; right: 12px; font-size: 0.85rem; padding: 5px 10px; }
+  .combo-chip { right: 14px; font-size: 0.85rem; padding: 5px 10px; }
 }
 
 /* ============================================================

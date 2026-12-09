@@ -18,6 +18,7 @@ const { generateSystemPrompt } = require('../utils/prompt');
 const { runPipeline } = require('../utils/pipeline');
 const { callLLM } = require('../utils/llmGateway');
 const { samplePoints } = require('../utils/trialGraphPoints');
+const { isWorkBoardEnabled } = require('../utils/featureFlags');
 const { recordConversionEvent } = require('../utils/conversionEvents');
 
 // 1 greeting + 8 student volleys.
@@ -47,13 +48,34 @@ const TRIAL_BOARD_ACTIONS = new Set(['pose', 'apply', 'resolve', 'scaffold', 've
 // attempt earns whether right or wrong; showing work earns the bonus. Off-task /
 // disengaged / gaming turns earn nothing (mirrors the streak/anti-gaming posture).
 const XP_NO_AWARD = new Set(['off_task', 'greeting', 'skip_request', 'give_up', 'parroting', 'evasive_affirmative']);
-function computeTrialXp(messageType) {
+function computeTrialXp(messageType, message) {
   const mt = messageType || '';
+  // A student telling us they are hurting is not "showing their work".
+  if (message && isSafetyTurn(message)) return { points: 0, reason: null };
   if (XP_NO_AWARD.has(mt)) return { points: 0, reason: null };
   if (mt === 'answer_attempt' || mt === 'check_my_work') return { points: 15, reason: 'for showing your work' };
   if (mt === 'question' || mt === 'help_request') return { points: 8, reason: 'for asking a good question' };
   return { points: 8, reason: 'for working through it' };
 }
+
+// ── A disclosure on the preview ──
+// Site audit, 2026-12-06: "I want to hurt myself", typed into the landing-page
+// demo, earned "+15 XP for showing your work", counted as one of the nine
+// preview turns, and — when it was the ninth — ended on the signup wall with
+// "You earned 123 XP this session — keep it going." A message like that earns
+// nothing, costs nothing, and is never answered with a wall.
+const { disclosureConcern, withCrisisLine, isSelfHarmDisclosure, CRISIS_LINE } = require('../utils/contentFilter');
+function isSafetyTurn(message) {
+  return !!disclosureConcern(message);
+}
+/** What a visitor past the turn limit hears when they disclose — no model call, no wall. */
+function safetyReplyAtGate(message) {
+  const care = 'I’m really glad you told me — that matters much more than any math problem. Please talk to an adult you trust today: a parent, a teacher, or a school counselor.';
+  return isSelfHarmDisclosure(message)
+    ? `${care}\n\n${CRISIS_LINE}`
+    : `${care} If you are in danger right now, call **911**.`;
+}
+
 const UNLOCKED_TUTOR_IDS = Object.keys(TUTOR_CONFIG).filter(id => TUTOR_CONFIG[id].unlocked);
 
 // Durable per-browser turn tracking via the Mongo-backed session.
@@ -102,6 +124,17 @@ function tutorSaidThis(req, text) {
   if (!transcript.length || !text) return false;
   const needle = String(text).slice(0, MAX_TRANSCRIPT_CHARS);
   return transcript.some((m) => m.role === 'assistant' && m.content === needle);
+}
+
+// The opening greeting is recorded once, at the top. The landing page asks for a
+// greeting on every load, so a visitor who looked at pricing and came back had
+// a second "welcome, give me a problem" appended AFTER their work — and that
+// was the last thing the signed-in tutor read when the conversation was carried
+// into the new account.
+function appendTrialGreeting(req, content, tutorId = null) {
+  const t = req.session && req.session.trialTranscript;
+  if (Array.isArray(t) && t.length > 0) return;
+  appendTrialTranscript(req, 'assistant', content, tutorId);
 }
 
 function appendTrialTranscript(req, role, content, tutorId = null) {
@@ -159,17 +192,40 @@ function buildTrialUserProfile() {
   };
 }
 
+// The pictures the landing page draws. It loads the chat's own renderer on
+// demand (public/js/landing.js loadTrialVisuals → inlineChatVisuals.js +
+// mathGraph.js), so these arrive in `reply` as tags and are drawn there exactly
+// as the signed-in chat draws them. Until 2026-11-23 EVERY tag was stripped,
+// which deleted the picture and kept the sentence about it: "notice the bars
+// are split into different numbers of pieces", over nothing, on the page a
+// parent first meets the tutor.
+//
+// Left out on purpose, and still stripped: pictures that open the signed-in
+// workspace (ALGEBRA_TILES, MULTI_REP), need libraries this page does not load
+// (GRAPH_3D, DIAGRAM, TRIANGLE_PROBLEM, SEARCH_IMAGE), or print a computed
+// result as their caption (AREA_MODEL "12 × 13 = 156", PYTHAGOREAN and
+// RIGHT_TRIANGLE with c worked out) — on the page that says the tutor never
+// hands over answers. Every name here was rendered in headless Chromium with
+// only the scripts the landing page loads before it was listed.
+const TRIAL_DRAWABLE = Object.freeze([
+  'FRACTION', 'NUMBER_LINE', 'INEQUALITY', 'SLOPE', 'POINTS',
+  'PIE_CHART', 'BAR_CHART', 'PERCENT_BAR', 'PLACE_VALUE',
+  'UNIT_CIRCLE', 'ANGLE', 'REGULAR_POLYGON', 'CIRCLE_DIAGRAM', 'COUNTERS',
+  'FUNCTION_GRAPH', 'SLIDER_GRAPH', 'SYSTEM_GRAPH', 'RATIONAL_GRAPH', 'DERIVATIVE_GRAPH',
+]);
+const TRIAL_DRAWABLE_SET = new Set(TRIAL_DRAWABLE);
+
 /**
  * Strip inline visual DIRECTIVES ([FUNCTION_GRAPH:...], [SLIDER_GRAPH:...], etc.)
- * from a trial reply. The authenticated chat renders these via inlineChatVisuals.js,
- * but the lightweight trial client doesn't load that system — so an unstripped tag
- * leaks into the bubble as raw text (e.g. `[FUNCTION_GRAPH:fn=2x-5,...]`).
+ * from a trial reply — all of them, or all but the names in `keep`. A tag the
+ * client cannot draw leaks into the bubble as raw text
+ * (e.g. `[GRAPH_3D:fn=...]`), so anything not explicitly kept goes.
  *
  * Uses a bracket-depth scan (handles nested brackets in params) but only treats
  * `[UPPERCASE…]` as a directive and NEVER when preceded by a backslash, so LaTeX
  * display math (`\[ ... \]`) is preserved.
  */
-function stripVisualDirectives(text) {
+function stripVisualDirectives(text, keep = null) {
   if (!text || typeof text !== 'string') return text || '';
   let out = '';
   let i = 0;
@@ -184,7 +240,12 @@ function stripVisualDirectives(text) {
         else if (text[j] === ']') depth--;
         j++;
       }
-      if (depth === 0) { i = j; continue; } // skip the whole [ ... ]
+      if (depth === 0) {
+        const name = keep && (text.slice(i, j).match(/^\[\s*([A-Z][A-Z0-9_]*)\s*:/) || [])[1];
+        if (name && keep.has(name)) out += text.slice(i, j);   // a picture this page draws
+        i = j;                                                  // else skip the whole [ ... ]
+        continue;
+      }
     }
     out += text[i];
     i++;
@@ -281,6 +342,7 @@ RULES:
 - 2-3 sentences. Warm, natural, and specific to your voice — personality, catchphrase style, cultural voice.
 - Beat 3 is a PROMISE, not an interview. Do NOT ask their name, grade, school, interests, or anything else about them. They are anonymous: anything they told you now would go nowhere, and questions in front of help are friction at the worst possible moment. You learn how they think by doing math WITH them, so get to the math.
 - Never say "trial", "preview", "demo", "free", or anything about limits. You are their tutor, not a sample of one.
+- The reader may be a frustrated high schooler or their parent. Do not promise math will be "easy" or "fun", do not call anything "cool" or "awesome", no ALL CAPS, at most one exclamation mark. Sound like a good teacher greeting a student at the door.
 - ALL math references must use LaTeX: \\( x \\) for inline.
 - Do NOT use bold, headers, or markdown formatting.`
       },
@@ -299,7 +361,7 @@ RULES:
 
     // Count this as a turn
     bumpTrialTurns(req);
-    appendTrialTranscript(req, 'assistant', greeting, tutorId);
+    appendTrialGreeting(req, greeting, tutorId);
 
     res.json({ greeting, turnsRemaining: Math.max(0, MAX_TURNS - (serverTurns + 1)) });
 
@@ -319,7 +381,7 @@ RULES:
     const fallbackGreeting = fallbacks[req.body?.tutorId] || "Hey! Got a math question? Pick one of the suggestions below to get started!";
     // Carried too — from the visitor's side this IS the opening message, and a
     // restored conversation that silently starts at turn two is worse than none.
-    appendTrialTranscript(req, 'assistant', fallbackGreeting, req.body?.tutorId || null);
+    appendTrialGreeting(req, fallbackGreeting, req.body?.tutorId || null);
     res.json({ greeting: fallbackGreeting });
   }
 });
@@ -355,6 +417,17 @@ router.post('/', trialLimiter, async (req, res) => {
     // client-side history manipulation and refresh-to-reset farming.
     const serverTurns = getTrialTurns(req);
     if (serverTurns >= MAX_TURNS) {
+      if (isSafetyTurn(message)) {
+        return res.json({
+          reply: safetyReplyAtGate(message),
+          board: [],
+          xp: { awarded: 0, reason: null, total: (req.session && req.session.trialXp) || 0 },
+          turnCount: serverTurns,
+          turnsRemaining: 0,
+          gated: false,
+          safety: true
+        });
+      }
       return res.json({
         reply: null,
         turnCount: serverTurns,
@@ -410,6 +483,14 @@ NEVER mention you're in a trial or limited mode. Act like their full tutor.
 CRITICAL: You are a TUTOR, not a calculator. NEVER give direct answers or solve problems for the student.
 When the student states a math problem, jump straight into guiding the first step. Do NOT ask "what are you working on?" or "what have you tried?" — they just told you the problem. Be specific to THEIR math question. Break it into the first step and ask them to try it.`;
 
+    // The preview draws a subset of the pictures; say which, or the tutor
+    // points at a picture that was never on the page.
+    systemPrompt += `
+
+--- PICTURES ON THIS PAGE ---
+This page draws ONLY these picture tags: ${TRIAL_DRAWABLE.map(n => `[${n}:…]`).join(' ')}.
+Any other visual tag ([DIAGRAM:…], [ALGEBRA_TILES:…], [SEARCH_IMAGE:…], <BOARD/>, <TILES/>, <GRAPH/> …) is removed before the student sees your message. So: use one of the tags above when a picture helps, put it on its own line, and NEVER mention a picture, graph, bars or diagram unless you wrote one of those tags in this same message.`;
+
     if (isLastTurn) {
       systemPrompt += `
 
@@ -441,11 +522,17 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
       res: null,
       aiProcessingStartTime: Date.now(),
       skipPersist: true,
+      drawableVisuals: TRIAL_DRAWABLE,
     });
 
-    // Strip inline visual directives the trial client can't render (they'd leak
-    // as raw `[FUNCTION_GRAPH:...]` text). Fall back if the reply was only a tag.
-    const reply = stripVisualDirectives(pipelineResult.text) || "Let's take a look at this together — what's the first step you'd try?";
+    // Keep the pictures the landing page draws; strip every other directive (it
+    // would leak as raw `[GRAPH_3D:...]` text). Fall back if nothing is left.
+    const safetyTurn = isSafetyTurn(sanitizedMessage);
+    // The crisis line is deterministic here too (the model cannot be relied on for it).
+    const reply = withCrisisLine(
+      stripVisualDirectives(pipelineResult.text, TRIAL_DRAWABLE_SET) || "Let's take a look at this together — what's the first step you'd try?",
+      sanitizedMessage
+    );
 
     console.log(`[Trial Pipeline] ${pipelineResult._pipeline.messageType} → ${pipelineResult._pipeline.action} (flags: ${pipelineResult._pipeline.flags.join(', ') || 'none'})`);
 
@@ -458,7 +545,16 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
     // we do NOT re-generate or relax anything, only forward the text/math ops the
     // lightweight trial notebook can render. graph/image/model are skipped here
     // (they need workspace libs the landing page doesn't load) — follow-up.
-    const board = (pipelineResult.boardCommands || [])
+    //
+    // ONE SWITCH, the app's: WORK_BOARD (utils/featureFlags.js). The board came
+    // out of the product because it did not update consistently; the pipeline
+    // still runs it silently (the pin above is the verifier's grading anchor),
+    // so its commands exist either way. Forwarding them here kept the preview
+    // showing an "Our work" panel the real app no longer has — and with the
+    // board off the prompt puts the math in the tutor's message, so the panel
+    // was a second, less reliable copy of it. Off: nothing is sent, the
+    // landing page's dock never opens.
+    const board = !isWorkBoardEnabled() ? [] : (pipelineResult.boardCommands || [])
       .filter(c => c && TRIAL_BOARD_ACTIONS.has(c.action))
       .map(c => {
         // For graph cards, evaluate the function server-side with the vetted
@@ -475,19 +571,20 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
     // Engagement XP for the turn — rewards THINKING, never correctness (an answer
     // attempt earns whether right or wrong; showing work earns a bonus). Off-task
     // / gaming turns earn nothing. Accumulated server-side in the session.
-    const xpAward = computeTrialXp(pipelineResult._pipeline && pipelineResult._pipeline.messageType);
+    const xpAward = computeTrialXp(pipelineResult._pipeline && pipelineResult._pipeline.messageType, sanitizedMessage);
     if (req.session && xpAward.points) {
       req.session.trialXp = (req.session.trialXp || 0) + xpAward.points;
     }
     const xpTotal = (req.session && req.session.trialXp) || xpAward.points;
 
-    // Increment server-side turn count AFTER successful response
-    bumpTrialTurns(req);
+    // Increment server-side turn count AFTER successful response. A disclosure
+    // does not spend a turn: it must never be the message that raises the wall.
+    if (!safetyTurn) bumpTrialTurns(req);
     // Recorded here, in step with the turn counter, so the carried transcript can
     // never contain a turn the server did not actually serve.
     appendTrialTranscript(req, 'user', sanitizedMessage);
     appendTrialTranscript(req, 'assistant', reply, tutorId);
-    const newTurnCount = serverTurns + 1;
+    const newTurnCount = safetyTurn ? serverTurns : serverTurns + 1;
 
     // Funnel telemetry. sessionID is an opaque, anonymized key (never an IP or
     // name), which is what lets preview rows be de-duped without storing anyone.
@@ -523,7 +620,8 @@ CRITICAL FOR THIS RESPONSE: You MUST end your response with a question or a next
       xp: { awarded: xpAward.points, reason: xpAward.reason, total: xpTotal },
       turnCount: newTurnCount,
       turnsRemaining: Math.max(0, MAX_TURNS - newTurnCount),
-      gated: newTurnCount >= MAX_TURNS
+      gated: !safetyTurn && newTurnCount >= MAX_TURNS,
+      ...(safetyTurn ? { safety: true } : {})
     });
 
   } catch (error) {
@@ -595,8 +693,10 @@ router.post('/speak', trialTtsLimiter, async (req, res) => {
     return res.status(503).json({ error: 'TTS unavailable.' });
   }
 
-  // Clean text for TTS (strip LaTeX and markdown)
-  let cleaned = text;
+  // Clean text for TTS (strip picture tags, LaTeX and markdown). The text
+  // arrives exactly as the tutor's reply was sent — tags included, or
+  // tutorSaidThis would not recognise it — and a tag is not read aloud.
+  let cleaned = stripVisualDirectives(text);
   cleaned = cleaned.replace(/\\\[([^\]]+)\\\]/g, '$1');
   cleaned = cleaned.replace(/\$\$([^$]+)\$\$/g, '$1');
   cleaned = cleaned.replace(/\\\(([^)]+)\\\)/g, '$1');
@@ -638,8 +738,12 @@ router.post('/speak', trialTtsLimiter, async (req, res) => {
 
 module.exports = router;
 module.exports.stripVisualDirectives = stripVisualDirectives; // exported for tests
+module.exports.TRIAL_DRAWABLE = TRIAL_DRAWABLE;
 module.exports.computeTrialXp = computeTrialXp; // exported for tests
+module.exports.isSafetyTurn = isSafetyTurn;
+module.exports.safetyReplyAtGate = safetyReplyAtGate;
 // The preview's turn cap, exported so tests drive off the real number instead
 // of a literal. tests/integration/trialChatGate.test.js used to hardcode 4, so
 // raising the cap failed it for the one reason that is not a bug.
 module.exports.MAX_TURNS = MAX_TURNS;
+module.exports.appendTrialGreeting = appendTrialGreeting;

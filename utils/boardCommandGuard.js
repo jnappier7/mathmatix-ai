@@ -16,7 +16,9 @@
 
 'use strict';
 
-const { residualRatio, scaffoldBlankIsGiven } = require('./pipeline/boardContinuity');
+const { residualRatio, scaffoldBlankIsGiven, isUnsolvedEquation } = require('./pipeline/boardContinuity');
+const { statedValue } = require('./pipeline/boardValue');
+const { parseTileMat } = require('./workspace/tileMat');
 
 // Verbs that map to allowed `apply` operations. Match fuzzy: we only
 // need ONE of these words to appear in the student's recent message
@@ -96,12 +98,117 @@ function texMatchesStudentText(tex, studentText) {
     if (!norm || !sNorm) return false;
     if (sNorm.includes(norm)) return true;
 
-    // Fall back to per-side match on equations.
+    // Fall back to per-side match on equations. A side that is a bare number
+    // has to be STATED as a value, not merely have its digits in the text:
+    // "divide by 2" on 2x = 4 used to pass "x = 2" — the "x" from the problem
+    // the student typed a message ago, the "2" from the move they named — and
+    // that line is the answer.
     if (norm.includes('=')) {
         const parts = norm.split('=').map(p => p.trim()).filter(Boolean);
-        return parts.every(p => p.length >= 1 && sNorm.includes(p));
+        return parts.every(p => p.length >= 1
+            && (isBareNumber(p) ? statesNumber(p, studentText) : sNorm.includes(p)));
     }
     return false;
+}
+
+// A side that is nothing but a number ("7", "-2.5").
+function isBareNumber(side) {
+    return /^[-+]?\d+(?:\.\d+)?$/.test(side);
+}
+
+// Did the student state this number AS a value — "24", "it's 24", "= 24" —
+// and not merely write its digits inside something else ("divide by 2",
+// "12x", "2.5")? A substring test cannot tell those apart, and a bare number
+// is exactly what an answer looks like.
+function statesNumber(num, studentText) {
+    const n = String(num).replace(/^\+/, '');
+    const esc = n.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+    const re = new RegExp(`(?:^|[^\\w.])${esc}(?![\\w.]|\\s*[a-z(])`, 'i');
+    return String(studentText || '').split(/\n+/).some((line) => {
+        const m = re.exec(line.replace(/[−–—]/g, '-'));
+        if (!m) return false;
+        // "divide by 2", "times 3", "subtract 7 from both sides": the number
+        // there is the move's operand, not a result.
+        const before = line.slice(0, m.index + m[0].length - n.length).toLowerCase();
+        return !/\b(?:by|times|of|add|adding|plus|subtract|subtracting|minus|multiply|multiplying|divide|dividing|the)\s*$/.test(before);
+    });
+}
+
+/**
+ * THE UNCHANGED SIDE COMES FROM THE BOARD.
+ *
+ * A student who has just combined 12 and −5 says "6x + 7". The line that goes
+ * on the board is "6x + 7 = 2x + 31", and its right side is not in their
+ * message — it is the side they did not touch, sitting on the line above. The
+ * per-side match in texMatchesStudentText only ever looked at the student's
+ * last two messages, so the board kept up while the problem statement was
+ * still inside that window and then stopped: the first step or two landed and
+ * every later one was dropped (owner, on a preview account, 2026-11-24: "work
+ * board stops updating after a couple of steps").
+ *
+ * So an equation line is the student's when EACH side is either something they
+ * wrote this turn or a side already on the card in focus, and AT LEAST ONE
+ * side is theirs. Nothing reaches the board that the student has not written
+ * or is not already looking at. A bare number counts as theirs only when they
+ * stated it as a value (statesNumber) — "x = 2" must not ride in on "divide
+ * by 2".
+ */
+function lineFromStudentAndBoard(tex, ctx) {
+    const norm = normalizeForMatch(tex);
+    if (!norm || !norm.includes('=')) return false;
+    const sides = norm.split('=').map(p => p.trim());
+    if (sides.length !== 2 || sides.some(p => !p)) return false;
+    const sNorm = normalizeForMatch(ctx.combinedText);
+    const onBoard = ctx.boardSides || new Set();
+    let fromStudent = 0;
+    for (const side of sides) {
+        const theirs = isBareNumber(side)
+            ? statesNumber(side, ctx.combinedText)
+            : (side.length >= 2 && !!sNorm && sNorm.includes(side));
+        if (theirs) { fromStudent++; continue; }
+        if (!onBoard.has(side)) return false;
+    }
+    return fromStudent >= 1;
+}
+
+// Did the student name a move in THIS message ("distribute the 3", "combine
+// like terms", "subtract 2x from both sides")?
+function namesAMove(text) {
+    const t = String(text || '').toLowerCase();
+    return !!t && OPERATION_KEYWORDS.some(kw => new RegExp(`\\b${kw.replace(/ /g, '\\s+')}`).test(t));
+}
+
+/**
+ * THE STUDENT CHOSE THE MOVE; THE TUTOR MAY WRITE WHERE IT LANDS.
+ *
+ * "Distribute the 3." "Combine like terms." "Subtract 2x from both sides."
+ * A student working at that level is doing the algebra — choosing the move is
+ * the skill — and a tutor at a whiteboard writes the line the move produces.
+ * The guard used to keep the label ("↳ distribute the 3") and drop the line,
+ * every turn, so a whole solve could pass with nothing on the board but the
+ * problem (owner: "or maybe doesn't understand simplification and
+ * distribution as a step").
+ *
+ * Narrow on purpose:
+ *   • the student named a move in THIS message;
+ *   • the line is the same equation as the last line on the card (their
+ *     residuals are proportional — exactly what a move does), and not that
+ *     line again;
+ *   • it is still an unsolved line. The ANSWER ("x = 6") never lands this
+ *     way: that the student must state;
+ *   • one landing per turn — one move, one line.
+ * Equations in one variable only; anything this cannot prove stays under the
+ * strict rule.
+ */
+function landsNamedMove(tex, ctx) {
+    if (!ctx.state || ctx.state.landed) return false;
+    if (!namesAMove(ctx.currentText)) return false;
+    const prev = ctx.state.lastLine;
+    if (!prev) return false;
+    if (normalizeForMatch(prev) === normalizeForMatch(tex)) return false;
+    if (!isUnsolvedEquation(tex)) return false;
+    if (ctx.pinnedAnswer && texMatchesEither(tex, ctx.pinnedAnswer)) return false;
+    return residualRatio(prev, tex) !== null;
 }
 
 /**
@@ -287,6 +394,18 @@ function enforcePedagogyRule({
     // after the answer must still be judged against the problem it restates.
     // Used only by the scaffold-blank and example checks.
     focusProblemTex = null,
+    // Lines the student has MADE on the board with their own hands — what
+    // their tile mat now shows (ledger tiles card → mat.now.tex, written by
+    // utils/workspace/tileMatState.js from tile counts). A line built on the
+    // mat is the student's line exactly as a typed one is, so the tutor may
+    // mirror it onto the card; without this a student who cancelled their way
+    // to "2x = 4" got no line for it until they also typed it.
+    studentBoardLines = [],
+    // The equation lines already on the card in focus, oldest first: the
+    // problem, then each resolved line (boardLedger.current). What the student
+    // is looking at — the unchanged side of their next line comes from here,
+    // and a named move lands on the last of them.
+    boardLines = [],
 } = {}) {
     const allowed = [];
     const dropped = [];
@@ -305,6 +424,12 @@ function enforcePedagogyRule({
         .slice(-1)
         .join(' ');
     const combinedText = `${currentText}\n${priorText}`.trim();
+    // Matched as WHOLE lines, never folded into the prose haystack: the prose
+    // matcher accepts an equation when each side appears somewhere in the text,
+    // and "x = 2" has both its sides inside a mat reading "2x = 4".
+    const handLines = new Set((Array.isArray(studentBoardLines) ? studentBoardLines : [])
+        .filter(t => typeof t === 'string' && t.trim())
+        .map(normalizeForMatch).filter(Boolean));
 
     // Track the running last-action across commands within this batch
     // so a `pose` followed by an immediate `apply` in the same response
@@ -317,6 +442,21 @@ function enforcePedagogyRule({
     // is still empty (production 2026-10-05: the pose turn carried example
     // cards "5(x+2) - 3x = 26" and "x = 8", the answer above the first step).
     let activeProblemTex = pinnedProblemTex || focusProblemTex;
+
+    // The card's lines as this batch finds them, kept current as it lands more.
+    const boardSides = new Set();
+    const state = { lastLine: null, landed: false };
+    const noteLine = (tex) => {
+        if (typeof tex !== 'string' || !tex.trim()) return;
+        const norm = normalizeForMatch(tex);
+        if (!norm.includes('=')) return;
+        norm.split('=').map(p => p.trim()).filter(Boolean).forEach(p => boardSides.add(p));
+        state.lastLine = tex;
+    };
+    [activeProblemTex].concat(Array.isArray(boardLines) ? boardLines : []).forEach(noteLine);
+    // An apply whose wording the student did not use, waiting to see whether
+    // the line it labels is theirs (see below).
+    let heldApply = null;
 
     for (let i = 0; i < commands.length; i++) {
         const original = commands[i];
@@ -343,10 +483,43 @@ function enforcePedagogyRule({
             pinnedAnswer,
             tutorReplyText,
             activeProblemTex,
+            handLines,
+            boardSides,
+            state,
         });
 
+        // A LABEL FOLLOWS ITS LINE. "6x + 12 - 5", says the student, and the
+        // tutor's cards are apply "distribute the 3" + resolve of that line.
+        // The student never typed "distribute", so the label used to be
+        // dropped and the line arrived bare. But the label only names what the
+        // student just did: if the line it introduces is theirs, so is it.
+        if (!decision.allowed && decision.reason === 'apply_op_not_in_student_message'
+                && nextAction === 'resolve') {
+            heldApply = command;
+            runningLastAction = command.action;
+            continue;
+        }
+        if (heldApply) {
+            if (decision.allowed && command.action === 'resolve') allowed.push(heldApply);
+            else dropped.push({ command: heldApply, reason: 'apply_op_not_in_student_message' });
+            heldApply = null;
+        }
+
         if (decision.allowed) {
-            allowed.push(command);
+            if (decision.reason === 'lands_named_move') state.landed = true;
+            if (command.action === 'pose') { boardSides.clear(); state.lastLine = null; }
+            if (command.action === 'pose' || command.action === 'resolve' || command.action === 'verify') noteLine(command.tex);
+            // A tiles card leaves the guard as the mat it was read into, with
+            // NO top-level tex: every later stage that walks the board's
+            // equation lines (continuity, the ledger's step count, the pin)
+            // would otherwise count the picture as a line of the solve.
+            if (decision.mat) {
+                const tiles = { action: 'tiles', mat: decision.mat };
+                if (command.caption) tiles.caption = command.caption;
+                allowed.push(tiles);
+            } else {
+                allowed.push(command);
+            }
             if (command.action === 'pose' && command.tex) activeProblemTex = command.tex;
         } else {
             dropped.push({ command, reason: decision.reason });
@@ -363,8 +536,23 @@ function enforcePedagogyRule({
         }
         runningLastAction = command.action;
     }
+    if (heldApply) dropped.push({ command: heldApply, reason: 'apply_op_not_in_student_message' });
 
     return { allowed, dropped };
+}
+
+// Is this exactly a line the student built on the board with their hands?
+// Does the card's answer (what follows its last "=", or the whole card) equal,
+// as an exact number, the lone value the student wrote this turn?
+function statesSameValue(cardTex, studentText) {
+    const card = statedValue(String(cardTex || '').split('=').pop());
+    const said = statedValue(String(studentText || '').trim().replace(/[.!]+$/, ''));
+    return !!(card && said && card.n === said.n && card.d === said.d);
+}
+
+function madeByHand(tex, ctx) {
+    const norm = normalizeForMatch(tex);
+    return !!(norm && ctx.handLines && ctx.handLines.has(norm));
 }
 
 function evaluate(command, ctx) {
@@ -390,6 +578,12 @@ function evaluate(command, ctx) {
         if (!command.op) {
             return { allowed: false, reason: 'apply_missing_op' };
         }
+        // A move is named in words ("add 3 to both sides"). A bare number or
+        // fraction is not a move: "1/4" under the move arrow came from the
+        // student's "add 1/4" with the verb lost (owner's phone, 2026-11-28).
+        if (!/[a-z]{3,}/i.test(String(command.op).replace(/\\[a-zA-Z]+/g, ' '))) {
+            return { allowed: false, reason: 'apply_op_names_no_move' };
+        }
         if (ctx.workedExample) {
             if (revealsPinnedProblem(command.op, ctx)) {
                 return { allowed: false, reason: 'worked_example_reveals_active_problem' };
@@ -412,8 +606,14 @@ function evaluate(command, ctx) {
             }
             return { allowed: true, reason: 'worked_example_step' };
         }
-        if (texMatchesStudentText(command.tex, ctx.combinedText)) {
+        if (texMatchesStudentText(command.tex, ctx.combinedText) || madeByHand(command.tex, ctx)) {
             return { allowed: true };
+        }
+        if (lineFromStudentAndBoard(command.tex, ctx)) {
+            return { allowed: true, reason: 'unchanged_side_from_board' };
+        }
+        if (landsNamedMove(command.tex, ctx)) {
+            return { allowed: true, reason: 'lands_named_move' };
         }
         return { allowed: false, reason: 'resolve_tex_not_in_student_message' };
     }
@@ -430,6 +630,15 @@ function evaluate(command, ctx) {
         }
         if (texMatchesStudentText(command.tex, ctx.combinedText)) {
             return { allowed: true };
+        }
+        // The student's answer is a VALUE, and a value has many spellings:
+        // they type "2/2" or the keyboard sends "-\\frac{1}{4}", the card says
+        // "\\frac{-1}{4}" or "5/6 + 1/4 = \\frac{13}{12}". Text matching failed
+        // on every one of those, so a correct arithmetic answer never closed
+        // its card. Compare what the card states with what the student stated
+        // THIS turn, exactly, as numbers.
+        if (statesSameValue(command.tex, ctx.currentText)) {
+            return { allowed: true, reason: 'verify_value_stated_by_student' };
         }
         return { allowed: false, reason: 'verify_tex_not_in_student_message' };
     }
@@ -562,6 +771,40 @@ function evaluate(command, ctx) {
             return { allowed: false, reason: 'model_missing_name' };
         }
         return { allowed: true };
+    }
+
+    // Algebra tiles. The tutor names a line; utils/workspace/tileMat.js reads
+    // it into tiles, so the picture cannot disagree with the line. Two gates:
+    //   1. it must be drawable with certainty (one variable, whole numbers,
+    //      nothing above x², a plain sum) — otherwise no card;
+    //   2. on the student's own problem it must be a line ALREADY theirs: the
+    //      problem in focus, or something they have stated. Tiles for the next
+    //      line of the solve are that line, shown early — the same thing the
+    //      resolve rule exists to stop. In a worked example the tutor's own
+    //      lines are fine, never the student's graded problem or its answer.
+    if (action === 'tiles') {
+        // Already read by an earlier pass of this guard.
+        if (command.mat && !command.tex) return { allowed: true };
+        if (!command.tex) {
+            return { allowed: false, reason: 'tiles_missing_tex' };
+        }
+        const mat = parseTileMat(command.tex);
+        if (!mat) {
+            return { allowed: false, reason: 'tiles_not_drawable' };
+        }
+        if (ctx.workedExample) {
+            if (revealsPinnedProblem(command.tex, ctx)) {
+                return { allowed: false, reason: 'worked_example_reveals_active_problem' };
+            }
+            return { allowed: true, reason: 'worked_example_step', mat };
+        }
+        const line = normalizeForMatch(command.tex);
+        const onBoard = [ctx.activeProblemTex, ctx.pinnedProblemTex]
+            .some(t => t && normalizeForMatch(t) === line);
+        if (onBoard || texMatchesStudentText(command.tex, ctx.combinedText) || madeByHand(command.tex, ctx)) {
+            return { allowed: true, mat };
+        }
+        return { allowed: false, reason: 'tiles_line_not_on_board' };
     }
 
     return { allowed: false, reason: 'unknown_action' };

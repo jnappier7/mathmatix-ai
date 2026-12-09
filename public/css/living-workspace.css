@@ -375,6 +375,197 @@ html[data-theme="dark"] .lws-root {
   color: var(--lws-card-ink); opacity: .7;
 }
 
+/* ── algebra tiles on the card (dom/tileMatElement.js) ──────────
+   Real tiles: an x² is a square whose side is an x bar's length, a unit is
+   a small square, a negative is the same tile in red. Sizes hang off one
+   length (--tm-u, the unit tile's side) so the set stays in proportion at
+   any width. Tile colours are fixed, not themed — they are the manipulative's
+   own colours, with dark ink that reads on all four in light and dark.
+   The tile rules use no ancestor selector on purpose: a tile being dragged
+   is re-parented to <body> (position:fixed is measured from the nearest
+   transformed ancestor, and a step row animates in with a transform). */
+.lws-step-visual:has(.lws-tm) { max-width: none; }
+.lws-tm { --tm-u: 24px; display: grid; gap: 10px; padding: 4px; user-select: none; -webkit-user-select: none; }
+.lws-tm-mat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: stretch; }
+.lws-tm.is-equation .lws-tm-mat { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.lws-tm-side {
+  display: flex; flex-wrap: wrap; align-items: flex-end; align-content: flex-start; gap: 5px;
+  min-height: calc(var(--tm-u) * 3.2 + 22px); padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lws-card-ink) 5%, var(--lws-card-bg));
+  border: 1.5px dashed color-mix(in srgb, var(--lws-card-ink) 22%, transparent);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.lws-tm-side.is-drop {
+  border-color: var(--lws-accent); border-style: solid;
+  background: color-mix(in srgb, var(--lws-accent) 12%, var(--lws-card-bg));
+}
+.lws-tm-equals {
+  align-self: center; font: 600 26px/1 KaTeX_Main, 'Times New Roman', serif;
+  color: var(--lws-card-ink); opacity: .8;
+}
+.lws-tm-empty {
+  align-self: center; margin: auto; font: 600 20px/1 KaTeX_Main, 'Times New Roman', serif;
+  color: var(--lws-card-ink); opacity: .35;
+}
+
+.lws-tm-tile {
+  --tm-u: 24px;
+  flex: 0 0 auto; box-sizing: border-box; padding: 0; margin: 0;
+  width: var(--tm-u); height: var(--tm-u);
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 5px; border: 1.5px solid rgba(15, 26, 36, .38);
+  font: 700 11px/1 system-ui, sans-serif; color: #0f1a24;
+  box-shadow: 0 1.5px 0 rgba(15, 26, 36, .28), inset 0 1px 0 rgba(255, 255, 255, .45);
+  cursor: grab; touch-action: none;
+  transition: transform .12s ease, box-shadow .12s ease, opacity .12s ease;
+}
+.lws-tm-tile.is-unit { background: #f6cf4a; }
+.lws-tm-tile.is-x    { background: #5cc98a; height: calc(var(--tm-u) * 3.2); }
+.lws-tm-tile.is-x2   { background: #6aa9f2; width: calc(var(--tm-u) * 3.2); height: calc(var(--tm-u) * 3.2); font-size: 14px; }
+.lws-tm-tile.is-neg  { background: #f0736c; }
+.lws-tm-tile:hover { transform: translateY(-1px); }
+.lws-tm-tile:focus-visible { outline: 2.5px solid var(--lws-accent, #7c6cf2); outline-offset: 2px; }
+.lws-tm-tile.is-lifted { opacity: .28; }
+.lws-tm-tile.is-pair { box-shadow: 0 0 0 3px #35c98a, 0 1.5px 0 rgba(15, 26, 36, .28); transform: scale(1.06); }
+.lws-tm-tile.is-new { animation: lws-tm-in .22s cubic-bezier(.2, 1.3, .4, 1) both; }
+.lws-tm-tile.is-cancelling { animation: lws-tm-out .24s ease-in both; }
+.lws-tm-tile.is-refused { animation: lws-tm-no .28s ease both; }
+.lws-tm-ghost {
+  position: fixed; z-index: 2147483000; pointer-events: none; margin: 0;
+  cursor: grabbing; transform: scale(1.08) rotate(-2deg);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, .35);
+  transition: opacity .12s ease;
+}
+.lws-tm-ghost.is-leaving { opacity: .4; }
+@keyframes lws-tm-in  { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
+@keyframes lws-tm-out { to { opacity: 0; transform: scale(.2) rotate(12deg); } }
+@keyframes lws-tm-no  { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+/* What the mat says right now — and whether that is still the line it began as. */
+.lws-tm-read {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  padding: 0 2px; color: var(--lws-card-ink);
+}
+.lws-tm-read-math { font-size: calc(18px * var(--lws-dv-scale, 1)); }
+.lws-tm-status { font: 600 12px/1.3 system-ui, sans-serif; }
+.lws-tm-status.is-same { color: #35c98a; }
+.lws-tm-status.is-changed { color: #e8a13c; }
+
+.lws-tm-tray {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 8px 10px; border-radius: 12px;
+  background: color-mix(in srgb, var(--lws-card-ink) 6%, transparent);
+}
+.lws-tm-tray-lbl {
+  font: 700 10px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--lws-card-ink); opacity: .65;
+}
+.lws-tm-tray-tiles { display: flex; align-items: flex-end; gap: 7px; }
+/* Tray tiles are half-height samples: the real proportions would make the
+   tray taller than the mat it feeds. */
+.lws-tm-tile.is-tray { --tm-u: 20px; }
+.lws-tm-tile.is-tray.is-x  { height: calc(var(--tm-u) * 2); }
+.lws-tm-tile.is-tray.is-x2 { width: calc(var(--tm-u) * 2); height: calc(var(--tm-u) * 2); }
+
+.lws-tm-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.lws-tm-btn {
+  font: 600 12px/1 system-ui, sans-serif; padding: 8px 12px; border-radius: 999px; cursor: pointer;
+  color: var(--lws-card-ink); background: transparent;
+  border: 1px solid color-mix(in srgb, var(--lws-card-ink) 26%, transparent);
+}
+.lws-tm-btn:hover:not(:disabled) { border-color: var(--lws-accent); color: var(--lws-accent); }
+.lws-tm-btn:focus-visible { outline: 2px solid var(--lws-accent); outline-offset: 2px; }
+.lws-tm-btn:disabled { opacity: .38; cursor: default; }
+/* "Show my tutor" is the one button that talks to the tutor — it reads as the
+   primary action once there is something to show. */
+.lws-tm-ask:not(:disabled) {
+  margin-left: auto; color: #fff; background: var(--lws-accent); border-color: var(--lws-accent);
+}
+.lws-tm-ask:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
+.lws-tm-hint { font: 12px/1.4 system-ui, sans-serif; color: var(--lws-card-ink); opacity: .62; }
+.lws-tm-hint[hidden] { display: none; }
+
+@media (max-width: 520px) {
+  .lws-tm, .lws-tm-tile { --tm-u: 19px; }
+  .lws-tm-side { padding: 7px; gap: 4px; }
+  .lws-tm-equals { font-size: 20px; }
+  /* A phone has no width to spend on the step gutter: the mat takes the whole
+     card. In the step grid it sat 56px in and ran off the right edge — half
+     the right side of the equation, the last tray tile and "Show my tutor"
+     were cut off with no way to reach them. */
+  /* (.lws-card-body > … to outrank the subgrid block further down.) */
+  .lws-card-body:has(.lws-tm) { padding-left: 8px; padding-right: 8px; }
+  .lws-card-body > .lws-step:has(.lws-tm) { display: block; padding: 4px 0 6px; }
+  .lws-card-body > .lws-step:has(.lws-tm) > .lws-step-spine { display: none; }
+  .lws-card-body > .lws-step:has(.lws-tm) > .lws-step-main { display: block; padding: 0; }
+  .lws-tm-tray-tiles { flex-wrap: wrap; gap: 6px; }
+  /* The mat's own readout says the line; the head scrolls away with the card
+     instead of holding a fifth of the mat's window. */
+  .cr-work-dock .lws-card:has(.lws-tm) .lws-card-head,
+  .cr-work-dock .lws-card:has(.lws-image-img.is-diagram) .lws-card-head { position: static; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lws-tm-tile, .lws-tm-ghost { transition: none; animation: none !important; }
+}
+
+/* ── lined up on the sign ───────────────────────────────────────
+   Every line of a solve keeps its "=" (or <, ≥, …) in ONE column, the way a
+   teacher writes it, so the eye runs straight down what changed on each side.
+   derivationView.js typesets such a line as three pieces — .lws-eq-lhs,
+   .lws-eq-rel, .lws-eq-rhs — and the card lays them in three shared tracks:
+
+       | spine | left side (right-aligned) | sign | right side … |
+
+   The tracks belong to the CARD and are handed down by subgrid (card → head /
+   body → step → main → line), which is what lets separate rows — and the
+   problem in the head — agree on where the sign goes with no measuring in
+   script. A line with no top-level relation (prose, an expression, a system)
+   spans all three and starts at the left edge as before.
+
+   Without subgrid the pieces simply sit inline and the line reads exactly as
+   it did before: not lined up, never broken. */
+.lws-eq-rel { padding: 0 .28em; }
+.lws-eq-rhs .lws-step-answer-badge { margin-left: 10px; }
+
+@supports (grid-template-columns: subgrid) {
+  .lws-card {
+    display: grid;
+    /* The right side is the flexible track: a row spanning a flexible track is
+       not counted when sizing the others, so a long sentence cannot push the
+       sign column sideways. */
+    grid-template-columns: 56px auto auto minmax(0, 1fr);
+    /* 56px = the head/body's 18px side padding + the 26px spine + the 12px
+       gap after it. A subgrid's padding is taken OUT of its edge tracks, so
+       the first track has to carry it; change that padding and change this. */
+  }
+  .lws-card > * { grid-column: 1 / -1; min-width: 0; }
+  .lws-card-head, .lws-card-body,
+  .lws-card-body > .lws-step, .lws-card-body > .lws-step > .lws-step-main,
+  .lws-card-problem.is-eq, .lws-step-tex.is-eq {
+    display: grid; grid-template-columns: subgrid;
+  }
+  .lws-card-head > *, .lws-card-body > *, .lws-step-main > * { grid-column: 1 / -1; min-width: 0; }
+
+  /* The spine keeps its 26px at the start of the first track. */
+  /* No gaps of their own anywhere down the chain: a subgrid with a different
+     column-gap shifts its tracks by half the difference (the answer row's
+     10px flex gap put its sign 5px right of every other line). */
+  .lws-card-body > .lws-step, .lws-card-body > .lws-step > .lws-step-main { gap: 0; }
+  .lws-card-body > .lws-step > .lws-step-spine { grid-column: 1; width: 26px; }
+  .lws-card-body > .lws-step > .lws-step-main { grid-column: 2 / -1; }
+  /* The problem steps in over the spine track so its sign sits above the steps'. */
+  .lws-card-head > .lws-card-problem.is-eq { grid-column: 2 / -1; }
+
+  .lws-card-problem.is-eq, .lws-step-tex.is-eq { align-items: baseline; overflow: visible; }
+  .lws-eq-lhs { grid-column: 1; text-align: right; }
+  .lws-eq-rel { grid-column: 2; }
+  .lws-eq-rhs { grid-column: 3; }
+  /* A side too wide for the card scrolls inside its own cell. */
+  .lws-eq-lhs, .lws-eq-rhs { min-width: 0; overflow-x: auto; overflow-y: hidden; white-space: nowrap; }
+  .lws-eq-lhs::-webkit-scrollbar, .lws-eq-rhs::-webkit-scrollbar { height: 4px; }
+}
+
 /* ── foot: how this one is going ─────────────────────────────── */
 .lws-card-foot {
   display: flex; align-items: center; gap: 8px;
@@ -645,6 +836,73 @@ html[data-theme="dark"] .lws-root {
 }
 .lws-image-body { padding: 8px; display: flex; align-items: center; justify-content: center; min-height: 60px; }
 .lws-image-img { max-width: 100%; max-height: 200px; border-radius: 6px; display: block; }
+/* A drawing of ours (the unit circle) is all small labels: the card's full
+   width, no height cap, and its own white ground in either theme. */
+.lws-image-card:has(.is-diagram) { width: 100%; max-width: 480px; }
+.lws-image-img.is-diagram { width: 100%; max-width: 460px; max-height: none; height: auto; margin: 0 auto; background: #fff; }
+/* Every picture opens full size on a click (imageElement.enlargeable). */
+.lws-image-img.is-enlargeable { cursor: zoom-in; }
+.lws-image-img[hidden], .lws-image-stage[hidden] { display: none; }
+.lws-image-img.is-enlargeable:focus-visible { outline: 3px solid var(--lws-accent, #6d28d9); outline-offset: 2px; }
+.lws-image-body:has(.lws-image-actions) { flex-direction: column; gap: 8px; }
+.lws-image-stage { width: 100%; max-width: 460px; }
+.lws-image-actions { display: flex; justify-content: center; }
+.lws-image-explore {
+  font: 600 14px/1 Inter, system-ui, sans-serif; padding: 9px 16px; border-radius: 999px;
+  border: 1.5px solid #6d28d9; background: #6d28d9; color: #fff; cursor: pointer; min-height: 38px;
+}
+.lws-image-explore[aria-pressed="true"] { background: #fff; color: #6d28d9; }
+.lws-image-explore:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 2px; }
+
+/* The lightbox: one overlay for the page, above the dock, the nav and modals. */
+.lws-lightbox {
+  position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  background: rgba(10, 12, 20, 0.86); cursor: zoom-out;
+}
+.lws-lightbox-fig { margin: 0; max-width: min(96vw, 1100px); max-height: 92vh; max-height: 92dvh; display: flex; flex-direction: column; cursor: default; }
+.lws-lightbox-fig img { display: block; max-width: 100%; max-height: 84vh; max-height: 84dvh; width: auto; height: auto; object-fit: contain; background: #fff; border-radius: 10px; }
+/* An SVG has no size of its own to speak of: let it fill what the screen allows. */
+.lws-lightbox-fig img[src$=".svg"] { width: min(96vw, 1100px, 118vh); }
+.lws-lightbox-pan { max-width: 100%; max-height: 84vh; max-height: 84dvh; overflow: hidden; border-radius: 10px; background: #fff; }
+.lws-lightbox-fig img { cursor: zoom-in; }
+.lws-lightbox-fig.is-zoomed .lws-lightbox-pan { overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.lws-lightbox-fig.is-zoomed img, .lws-lightbox-fig.is-zoomed img[src$=".svg"] { max-width: none; max-height: none; width: 240%; cursor: zoom-out; }
+@media (min-width: 900px) { .lws-lightbox-fig.is-zoomed img, .lws-lightbox-fig.is-zoomed img[src$=".svg"] { width: 170%; } }
+.lws-lightbox-fig figcaption { color: #fff; text-align: center; padding: 10px 8px 0; font: 15px/1.4 Inter, system-ui, sans-serif; }
+.lws-lightbox-close {
+  position: fixed; top: max(10px, env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; border-radius: 50%;
+  border: 0; background: #fff; color: #111827; font: 700 26px/1 system-ui, sans-serif; cursor: pointer;
+}
+.lws-lightbox-close:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 2px; }
+
+/* The interactives (dom/interactives.js): each paints its own white ground. */
+.lws-ix { background: #fff; color: #1f2937; border-radius: 10px; padding: 10px 10px 12px; font-family: Inter, system-ui, sans-serif; }
+.lws-ix-title { font-weight: 700; font-size: 15px; text-align: center; padding-bottom: 6px; }
+.lws-ix-stage { display: block; width: 100%; height: auto; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: 8px; }
+.lws-ix-handle { cursor: grab; outline: none; }
+.lws-ix-handle:active { cursor: grabbing; }
+.lws-ix-handle:focus-visible circle:last-child { stroke: #111827; stroke-width: 3.5; }
+.lws-ix-readout { font-size: 15px; line-height: 1.45; font-weight: 600; text-align: center; padding: 8px 4px 2px; min-height: 2.9em; }
+.lws-ix-hint { font-size: 12.5px; color: #5b6475; text-align: center; padding-top: 2px; }
+.lws-ix-steps { padding-top: 8px; }
+.lws-ix-ctl .lws-ix-next { width: auto; height: auto; min-height: 40px; padding: 9px 16px; border-radius: 999px; background: #6d28d9; color: #fff; font: 600 14px/1 Inter, system-ui, sans-serif; }
+/* The y-intercept, once planted: smaller, so the counting point is the one to grab. */
+.lws-ix-handle.is-set circle:last-child { r: 6px; }
+/* The notch: a ring that opens where the handle clicked onto a grid line. */
+.lws-ix-notch { transform-box: fill-box; transform-origin: center; animation: lws-ix-notch 0.36s ease-out forwards; pointer-events: none; }
+@keyframes lws-ix-notch { from { transform: scale(0.8); opacity: 0.9; } to { transform: scale(2.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lws-ix-notch { animation: none; opacity: 0; } }
+.lws-ix-frac { padding: 4px 0 8px; }
+.lws-ix-frac .lws-ix-readout { min-height: 0; padding: 4px; }
+.lws-ix-bar { display: block; width: 100%; height: auto; }
+.lws-ix-ctl { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13.5px; color: #5b6475; }
+.lws-ix-ctl button {
+  width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid #6d28d9; background: #fff; color: #6d28d9;
+  font: 700 20px/1 system-ui, sans-serif; cursor: pointer;
+}
+.lws-ix-ctl button:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 2px; }
+.lws-ix-ctl span + button { margin-right: 10px; }
 .lws-image-fallback {
   display: flex; gap: 8px; align-items: center; padding: 6px;
   color: var(--lws-card-ink); font-size: 14px; opacity: 0.9;
@@ -1173,6 +1431,11 @@ html.mm-work-inline body #chat-messages-container { min-height: 120px; }
    panel there permanently. */
 .cr-work-dock .lws-dv-root.is-empty { display: none; }
 
+/* Board off (WORK_BOARD) and not in a call: the view is mounted and kept in
+   step with the conversation so voice mode can show it, but outside a call
+   none of it is on screen. chat-workspace.js stamps is-off (boardLive). */
+.cr-work-dock.is-off { display: none !important; }
+
 /* ── The derivation, docked ────────────────────────────────────────────── */
 /* It keeps its OWN opaque ground — do not make this transparent. The two theme
    systems can disagree: design-system.css is dark by default and only goes
@@ -1302,6 +1565,16 @@ html.mm-work-inline #input-container { flex-shrink: 0; }
   padding: 0;
 }
 .lws-sealed .lws-dv-inner { max-width: 760px; margin: 0; }
+
+/* ── No inline cards while the board is showing (owner, 2026-11-26) ────────
+   The board holds the work. With it on screen, a card in the transcript is the
+   same work twice — and it was where every stray card landed (an unfinished
+   problem, a parallel example, a fragment). The cards are still sealed, in
+   place and in order; they are simply not shown while the board is showing
+   (body.mm-board-showing = the dock has work in it and the student has not
+   hidden it; chat-workspace.js). Hide the board, or let it go idle, and the
+   transcript is the record again. */
+body.mm-board-showing #chat-messages-container .lws-sealed { display: none; }
 /* The summary row reads as a caption above the card here, not as an overlay
    bar inside one, so it loses the overlay's tinted panel treatment. */
 .lws-sealed .lws-dv-ov-sum {
@@ -1371,3 +1644,280 @@ html.mm-work-inline #input-container { flex-shrink: 0; }
   .cr-work-dock .lws-dv-inner,
   .lws-sealed .lws-dv-inner { max-width: none; }
 }
+
+/* ============================================================
+   PHONES: THE DESK BECOMES THE BOARD.
+
+   A phone has one column. With a problem in focus the dock used to sit above
+   the composer, so the work was at the bottom of the screen, the tutor's
+   "watching your work" pill held the top, and the conversation got the strip
+   between them. Now the work takes the tutor's place: pinned at the top, the
+   conversation scrolling beneath it, the composer where it always is. The
+   tutor's face rides on the board's bar. When the work is sealed the board
+   leaves and the tutor comes back.
+
+   WHEN is body.mm-board-up, set by chat-workspace.js (watchBoardUp) while the
+   dock has work in it. Phone widths only — the same 768px as
+   mobile-tutor-cam.css, whose fixed hero and thread padding this stands in
+   for (hence the !importants: that sheet uses them). Voice mode has its own
+   stage and is left alone.
+
+   Sized for STEPS, which is nearly every board: a problem and a few lines,
+   with room left for the conversation. The tile mat is the rare, tall case
+   and gets more height only when it is actually on the card.
+   ============================================================ */
+.lws-dock-face { display: none; }
+.lws-dock-grab { display: none; }
+
+@media (max-width: 768px) {
+  /* The tutor steps aside: no cam, no pill. */
+  html.mm-work-inline body.cr-mode.mm-board-up:not(.cr-voice) .cr-tutor-hero { display: none !important; }
+  /* The header band ends where the board begins. */
+  html.mm-work-inline body.cr-mode.mm-board-up:not(.cr-voice) .cr-stage::before {
+    height: var(--mm-cam-top, 58px);
+  }
+  /* The thread no longer has a cam to clear — the board is above it in flow. */
+  html.mm-work-inline body.cr-mode.mm-board-up:not(.cr-voice) #chat-messages-container {
+    padding-top: 10px !important;
+  }
+
+  /* The board, first in the column, as a card of its own. */
+  html.mm-work-inline body.cr-mode.mm-board-up:not(.cr-voice) .cr-work-dock {
+    order: -1;
+    position: relative;
+    z-index: 4;
+    /* Rigid here, unlike the dock above the composer: a board that shrinks
+       whenever the conversation grows hides its own first lines. The
+       conversation's floor is kept by the height caps below instead — each
+       leaves it at least ~110px on any phone. */
+    flex: 0 0 auto;
+    margin: var(--mm-cam-top, 58px) 12px 0;
+    border-radius: 18px;
+    border: 1px solid var(--mlt-line, rgba(35, 39, 65, 0.10));
+    background: var(--mlt-surface, #FFFFFF);
+    box-shadow: var(--mlt-card-shadow, 0 6px 22px rgba(60, 50, 120, 0.13));
+    overflow: hidden;
+  }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-bar {
+    border-top: 0;
+    border-bottom: 1px solid var(--mlt-line, rgba(35, 39, 65, 0.10));
+    padding: 6px 8px 6px 7px;
+    background: var(--mlt-surface, #FFFFFF);
+    color: var(--mlt-ink, #232741);
+  }
+  /* Hidden, the board is one slim bar — the tutor's pill, with the work behind it. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock.is-collapsed .lws-dock-bar { border-bottom: 0; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-face:not([hidden]) {
+    display: block;
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    object-fit: cover; object-position: center 12%;
+    background: #EEEDFE;
+    flex: 0 0 auto;
+  }
+  /* Steps: the whole problem and its last few lines, and still most of the
+     screen for the conversation. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dv {
+    max-height: min(38vh, 300px, calc(100vh - 458px));
+    max-height: min(38dvh, 300px, calc(100dvh - 458px));
+    padding: 0;
+    background-image: none;
+    /* Capped, and it scrolls INSIDE itself: a long solve never grows past the
+       cap, and a swipe that reaches the board's end stops there instead of
+       dragging the conversation (or the page) along with it. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* A phone card is ~360px wide, so the math is set a size down and the card
+     gives back its side padding: a two-step equation fits whole. (A line still
+     too wide scrolls inside its own side of the sign, as everywhere.) The
+     first track is the body's left padding + the spine + its gap — 10 + 26 + 8
+     here, 18 + 26 + 12 on a desktop; change one, change the other. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-card { grid-template-columns: 44px auto auto minmax(0, 1fr); }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-card-head { padding: 9px 10px 10px; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-card-body { padding: 4px 10px 6px; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-card-problem { font-size: calc(19px * var(--lws-dv-scale, 1)); }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-step-tex { font-size: calc(18px * var(--lws-dv-scale, 1)); }
+  /* One card, not a card inside a card: the dock is the frame now, so the
+     work card gives up its own border, shadow and the graph paper round it. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-card {
+    border: 0; border-radius: 0; box-shadow: none; margin: 0;
+  }
+  /* Tiles are something to put your hands on, so they get the room — and only
+     they and a drawing of ours do (the unit circle is all small labels; in
+     300px a student saw half of it at a time). */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dv:has(.lws-image-img.is-diagram),
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dv:has(.lws-ix),
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dv:has(.lws-tm) {
+    max-height: min(58vh, 480px, calc(100vh - 404px));
+    max-height: min(58dvh, 480px, calc(100dvh - 404px));
+  }
+  /* …and for as long as they are out, the conversation keeps the tutor's last
+     line rather than its last three. (The 404 above is this 96 plus what the
+     column always holds: 58 top, 44 bar, 18 grab handle, 128 composer, 59 nav,
+     1 to spare.) */
+  html.mm-work-inline body.mm-board-up:not(.cr-voice):has(.cr-work-dock .lws-image-img.is-diagram) #chat-messages-container,
+  html.mm-work-inline body.mm-board-up:not(.cr-voice):has(.cr-work-dock .lws-tm) #chat-messages-container {
+    min-height: 96px !important;
+  }
+
+  /* ---- Keyboard up (body.mm-board-kb, chat-workspace.js watchKeyboard) ----
+     The column is fitted to the part of the screen the keyboard leaves, so the
+     board stays above the student's typing instead of sliding off the top.
+     In that space (about 500px on a tall phone, 340 on a small one) the board
+     keeps its newest lines, the conversation keeps the tutor's last line, and
+     the composer sits on the keyboard. The nav is under the keyboard, so its
+     reservation is given back. */
+  html.mm-work-inline body.cr-mode.mm-board-up.mm-board-kb:not(.cr-voice) #chat-container {
+    top: var(--mm-vv-top, 0px) !important;
+    bottom: auto !important;
+    height: var(--mm-vv-h, 100dvh) !important;
+    margin-bottom: 0 !important;
+  }
+  html.mm-work-inline body.cr-mode.mm-board-up.mm-board-kb:not(.cr-voice) .cr-work-dock { margin-top: 6px; }
+  /* With this little room the thread's usual breathing space under the last
+     message is the difference between reading the tutor's question and not. */
+  html.mm-work-inline body.mm-board-up.mm-board-kb:not(.cr-voice) #chat-messages-container {
+    min-height: 64px !important;
+    padding-bottom: 6px !important;
+  }
+  /* visible height − composer − (6 top + 46 bar + 18 grab handle + 64
+     conversation + its 10 of padding + 4 to spare), and never more than ~two fifths of what is visible */
+  body.mm-board-up.mm-board-kb:not(.cr-voice) .cr-work-dock .lws-dv,
+  body.mm-board-up.mm-board-kb:not(.cr-voice) .cr-work-dock .lws-dv:has(.lws-tm) {
+    max-height: max(72px, min(calc(var(--mm-vv-h, 100dvh) * 0.42),
+                              calc(var(--mm-vv-h, 100dvh) - var(--mm-composer-h, 128px) - 148px)));
+  }
+  /* The sticky problem head would be most of so short a window. */
+  body.mm-board-up.mm-board-kb:not(.cr-voice) .cr-work-dock .lws-card-head { position: static; }
+  /* "3 steps" is not worth a line of math here. */
+  body.mm-board-up.mm-board-kb:not(.cr-voice) .cr-work-dock .lws-card-foot { display: none; }
+
+  /* ---- Swipe the board away (chat-workspace.js wireDockSwipe) ----
+     The bar and the grab handle are the board's handles: push up and the work
+     tucks into the bar, pull down and it comes back. touch-action:none hands
+     the vertical drag to the script instead of the page. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-bar { touch-action: none; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab {
+    display: block;
+    appearance: none; -webkit-appearance: none;
+    width: 100%; height: 18px; flex: 0 0 auto;
+    margin: 0; padding: 0; border: 0;
+    border-top: 1px solid var(--mlt-line, rgba(35, 39, 65, 0.10));
+    background: var(--mlt-surface, #FFFFFF);
+    cursor: grab; touch-action: none;
+    position: relative;
+  }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab { min-height: 0; min-width: 0; box-shadow: none; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock.is-collapsed .lws-dock-grab { border-top: 0; height: 14px; }
+  /* The pill answers the finger: wider and darker while it is held. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab::after { transition: width .16s ease, opacity .16s ease; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock.is-held .lws-dock-grab::after { width: 56px; opacity: .45; }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock.is-held { box-shadow: 0 10px 30px rgba(60, 50, 120, 0.22); }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock { transition: box-shadow .18s ease; }
+
+  /* The board ARRIVES: it comes down from where the tutor was, and the
+     conversation's first line settles under it. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock { animation: lws-board-in .32s cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes lws-board-in {
+    from { opacity: 0; transform: translateY(-14px) scale(.985); }
+    to   { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body.mm-board-up:not(.cr-voice) .cr-work-dock { animation: none; transition: none; }
+    body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab::after { transition: none; }
+  }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab::after {
+    content: ''; position: absolute; left: 50%; top: 50%;
+    width: 38px; height: 4px; border-radius: 4px;
+    transform: translate(-50%, -50%);
+    background: var(--mlt-ink, #232741); opacity: .22;
+  }
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-grab:focus-visible { outline: 2px solid var(--cr-accent, #6c5ce7); outline-offset: -2px; }
+  /* While the finger has it, the board is on screen whatever its state says. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock.is-collapsed.is-dragging #lws-chat-mount { display: flex; }
+  /* Hiding goes UP here, so the chevrons point the way the board moves. */
+  body.mm-board-up:not(.cr-voice) .cr-work-dock .lws-dock-toggle i { transform: rotate(180deg); }
+}
+
+/* ============================================================
+   DESKTOP: THE BOARD HANGS UNDER THE TUTOR.
+
+   While a problem is in focus on a wide screen, chat-workspace.js (placeDock)
+   moves the dock into the tutor's column and stamps body.mm-board-side: the
+   tutor's card shortens to a strip, the board hangs under it for the rest of
+   the column's height, and the conversation keeps the whole chat column.
+   Above the composer — where the dock used to be on every screen — three
+   steps left the conversation a single bubble at 1366x800.
+
+   With no work the class is gone and so is every rule here: the tutor's
+   column is exactly as it was. Below 1100px there is no room for the column
+   and the dock stays in the chat (the script never sets the class there; the
+   media query is the belt to its braces).
+
+   The dock is the frame here, as on a phone: one card, its own opaque ground.
+   ============================================================ */
+@media (min-width: 1100px) {
+  /* The tutor's column widens to hold a line of algebra. */
+  html.mm-work-inline body.mm-board-side .cr-stage {
+    /* Never narrower than the width the student dragged the column to. */
+    grid-template-columns: max(var(--cr-hero-w, 320px), clamp(400px, 34vw, 480px)) minmax(0, 1fr);
+  }
+  /* Only the tutor and the work, while there is work. */
+  body.mm-board-side .cr-hero-col > :not(.cr-tutor-hero):not(#cr-work-dock) { display: none !important; }
+  body.mm-board-side .cr-hero-col .cr-tutor-hero {
+    flex: 0 0 150px; height: 150px; min-height: 0; max-height: 150px; margin-bottom: 0;
+  }
+  body.mm-board-side .cr-tutor-hero > :not(.cr-tutor-portrait):not(video):not(.cr-live-badge):not(.cr-tutor-backdrop):not(.cr-tutor-glow) {
+    display: none !important;
+  }
+  body.mm-board-side .cr-tutor-hero .cr-tutor-portrait,
+  body.mm-board-side .cr-tutor-hero video { object-position: center 18%; }
+
+  body.mm-board-side .cr-hero-col > .cr-work-dock {
+    flex: 1 1 auto; min-height: 0;
+    border-radius: 18px;
+    border: 1px solid var(--cr-border, rgba(15, 26, 36, .12));
+    background: var(--cr-bg-panel, #FFFFFF);
+    box-shadow: var(--cr-shadow-md, 0 8px 30px rgba(15, 26, 36, 0.06));
+    overflow: hidden;
+    animation: lws-board-side-in .34s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes lws-board-side-in {
+    from { opacity: 0; transform: translateY(-12px); }
+    to   { opacity: 1; transform: none; }
+  }
+  body.mm-board-side .cr-work-dock .lws-dock-bar {
+    border-top: 0;
+    border-bottom: 1px solid var(--cr-border, rgba(15, 26, 36, .12));
+    padding: 8px 14px;
+  }
+  /* The column's height is the cap; past it the work scrolls inside itself. */
+  body.mm-board-side .cr-work-dock .lws-dv {
+    max-height: none; height: 100%;
+    padding: 0; background-image: none;
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  body.mm-board-side .cr-work-dock .lws-dv-inner { max-width: none; margin: 0; }
+  /* One card, not a card inside a card (and no gap above the pinned problem
+     for a scrolled line to show through). */
+  body.mm-board-side .cr-work-dock .lws-card { border: 0; border-radius: 0; box-shadow: none; margin: 0; }
+  /* A ~450px card: the math a size down and the card's side padding given
+     back, so a two-step equation fits whole. First track = body padding 12 +
+     spine 26 + gap 10 (56 = 18 + 26 + 12 at full width; change one, change
+     the other). */
+  body.mm-board-side .cr-work-dock .lws-card { grid-template-columns: 48px auto auto minmax(0, 1fr); }
+  body.mm-board-side .cr-work-dock .lws-card-head { padding: 11px 12px 12px; }
+  body.mm-board-side .cr-work-dock .lws-card-body { padding: 6px 12px 8px; }
+  body.mm-board-side .cr-work-dock .lws-card-problem { font-size: calc(20px * var(--lws-dv-scale, 1)); }
+  body.mm-board-side .cr-work-dock .lws-step-tex { font-size: calc(18px * var(--lws-dv-scale, 1)); }
+  /* Hidden, the board is its bar and the tutor's strip is all the column holds. */
+  body.mm-board-side .cr-hero-col > .cr-work-dock.is-collapsed { flex: 0 0 auto; }
+  body.mm-board-side .cr-work-dock.is-collapsed .lws-dock-bar { border-bottom: 0; }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.mm-board-side .cr-hero-col > .cr-work-dock { animation: none; }
+  }
+}
+
