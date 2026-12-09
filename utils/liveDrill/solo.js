@@ -40,7 +40,7 @@ const HUBS = {
   geometry: {
     title: 'Honors Geometry',
     games: [
-      { drill: 'geometry', name: 'Proof Reasons', blurb: 'Which reason justifies the step? Chapters 2 and 3.' },
+      { drill: 'geometry', name: 'Proof Reasons', blurb: 'Which reason justifies the step? Chapters 2 through 6: algebra moves, definitions, parallel lines, triangle angles, congruent triangles and CPCTC, bisectors, midsegments.' },
       { drill: 'hgeo1', name: 'Chapter 1 Review', blurb: 'Basics — points, lines and planes, segments and midpoints, the coordinate plane, angles and angle pairs, one quick move at a time.' },
       { drill: 'hgeo3', name: 'Chapter 3 Test Prep', blurb: 'Parallel & perpendicular lines — every question type on the Chapter 3 test.' },
       { drill: 'hgeo4', name: 'Chapter 4 Review', blurb: 'Transformations — translations, reflections, rotations and symmetry, one quick move at a time.' },
