@@ -87,7 +87,7 @@
             <div style="flex:1;min-width:260px"><label>Class list, one name per line:</label><textarea id="roster" placeholder="First Last&#10;First Last"></textarea></div>
             <div style="flex:1;min-width:260px">
               <label>Earlier key files (.json) from this tool:</label><br>
-              <input id="prevkeys" type="file" accept=".json,application/json" multiple> <button class="btn sm hide" id="prevclear">Remove these keys</button>
+              <input id="prevkeys" type="file" accept=".json,application/json" multiple> <button class="x hide" id="prevclear" title="Take these keys out" aria-label="Remove these keys">✕</button>
               <div class="hint" id="prevnote"></div>
             </div>
           </div>
@@ -135,13 +135,13 @@
     <div class="card">
       <h2><span class="n">2</span>Choose your key file(s)</h2>
       <div class="hint">The <b>.json</b> key you saved when you made the coded scan. You can pick more than one.</div>
-      <input id="keys2" type="file" accept=".json,application/json" multiple> <button class="btn sm hide" id="keys2clear">Remove the key</button>
+      <input id="keys2" type="file" accept=".json,application/json" multiple> <button class="x hide" id="keys2clear" title="Take the key out" aria-label="Remove the key">✕</button>
       <div id="keyinfo2" class="hint"></div>
     </div>
     <div class="card">
       <h2><span class="n">3</span>Optional: add each student’s paper behind their feedback</h2>
       <div class="hint">Choose the <b>original scan</b> (the one with the names still on it). Each student’s own pages will be placed right after their feedback, so the two print together. Use one feedback file and its one matching key when you do this.</div>
-      <input id="orig2" type="file" accept="application/pdf,.pdf"> <button class="btn sm hide" id="orig2clear">Remove this scan</button>
+      <input id="orig2" type="file" accept="application/pdf,.pdf"> <button class="x hide" id="orig2clear" title="Take this scan out" aria-label="Remove this scan">✕</button>
       <div style="margin-top:6px"><label><input type="checkbox" id="pad2" checked> Start every student on a new sheet (for double-sided printing)</label></div>
       <div id="originfo2" class="hint"></div>
     </div>

@@ -395,7 +395,7 @@ $("orig2clear").onclick = () => { $("orig2").value = ""; T2.orig = null; $("orig
 function showFiles2() {
   const host = $("info2"); host.innerHTML = "";
   T2.files.forEach(f => {
-    const chip = document.createElement("span"); chip.className = "chip"; chip.textContent = f.name; const x = document.createElement("button"); x.className = "x"; x.title = "Take this file out"; x.textContent = "✕";
+    const chip = document.createElement("span"); chip.className = "chip"; chip.textContent = f.name; const x = document.createElement("button"); x.className = "x"; x.title = "Take this file out"; x.setAttribute("aria-label", "Remove " + f.name); x.textContent = "✕";
     x.onclick = () => { T2.files = T2.files.filter(g => g !== f); showFiles2(); ready2(); }; chip.appendChild(x); host.appendChild(chip);
   });
 }
