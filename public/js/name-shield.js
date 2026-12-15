@@ -315,8 +315,9 @@ $("prevkeys").onchange = async e => {
   const st = await readKeys([...e.target.files]); S.prev = {}; S.prevNames = {};
   st.forEach(s => { if (s.name && s.code) { S.prev[norm(s.name)] = String(s.code); S.prevNames[norm(s.name)] = s.name; } });
   $("prevnote").textContent = Object.keys(S.prev).length + " named students loaded from earlier keys. They keep their codes.";
-  $("roster").onchange();
+  $("prevclear").classList.toggle("hide", !e.target.files.length); $("roster").onchange();
 };
+$("prevclear").onclick = () => { $("prevkeys").value = ""; S.prev = {}; S.prevNames = {}; $("prevnote").textContent = ""; $("prevclear").classList.add("hide"); S.out = null; $("out1").classList.add("hide"); $("roster").onchange(); };
 
 /* ---------------- export ---------------- */
 function fitText(ctx, text, maxW, maxH) { let fs = Math.floor(maxH); for (; fs > 6; fs--) { ctx.font = "700 " + fs + "px Helvetica, Arial, sans-serif"; if (ctx.measureText(text).width <= maxW) break; } return fs; }
@@ -388,14 +389,24 @@ function renderOut() {
 
 /* ============================== TAB 2: names back ============================== */
 const T2 = { files: [], key: {}, orig: null };
-$("orig2").onchange = async e => { const f = e.target.files[0]; T2.orig = f ? { name: f.name.replace(/\.pdf$/i, ""), bytes: new Uint8Array(await f.arrayBuffer()) } : null; $("originfo2").textContent = f ? "Papers will be added from " + f.name + "." : ""; };
-wireDrop($("drop2"), $("file2"), files => { T2.files = files.filter(f => /\.pdf$/i.test(f.name)); $("info2").textContent = T2.files.map(f => f.name).join(", "); ready2(); });
+// Every file chosen on this tab can be taken back out: a file input alone gives no way to un-choose.
+$("orig2").onchange = async e => { const f = e.target.files[0]; T2.orig = f ? { name: f.name.replace(/\.pdf$/i, ""), bytes: new Uint8Array(await f.arrayBuffer()) } : null; $("originfo2").textContent = f ? "Papers will be added from " + f.name + "." : ""; $("orig2clear").classList.toggle("hide", !f); };
+$("orig2clear").onclick = () => { $("orig2").value = ""; T2.orig = null; $("originfo2").textContent = ""; $("orig2clear").classList.add("hide"); };
+function showFiles2() {
+  const host = $("info2"); host.innerHTML = "";
+  T2.files.forEach(f => {
+    const chip = document.createElement("span"); chip.className = "chip"; chip.textContent = f.name; const x = document.createElement("button"); x.className = "x"; x.title = "Take this file out"; x.textContent = "✕";
+    x.onclick = () => { T2.files = T2.files.filter(g => g !== f); showFiles2(); ready2(); }; chip.appendChild(x); host.appendChild(chip);
+  });
+}
+wireDrop($("drop2"), $("file2"), files => { T2.files = files.filter(f => /\.pdf$/i.test(f.name)); showFiles2(); ready2(); });
 $("keys2").onchange = async e => {
   const st = await readKeys([...e.target.files]); T2.key = {}; st.forEach(s => T2.key[String(s.code)] = s);
   const n = Object.keys(T2.key).length, named = Object.values(T2.key).filter(s => s.name).length;
   $("keyinfo2").textContent = n ? n + " codes loaded (" + named + " with typed names; the rest will show the student’s own handwriting)." : "No codes found in that file. Choose the .json key this tool saved.";
-  ready2();
+  $("keys2clear").classList.toggle("hide", !e.target.files.length); ready2();
 };
+$("keys2clear").onclick = () => { $("keys2").value = ""; T2.key = {}; $("keyinfo2").textContent = ""; $("keys2clear").classList.add("hide"); ready2(); };
 // File names that are safe on Mac and Windows.
 function safeName(s) { return [...(s || "").normalize("NFC")].map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c)) ? " " : c).join("").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "student"; }
 // A plain .zip (no compression; PDFs are already compressed). files: [{ name, data: Uint8Array }]
