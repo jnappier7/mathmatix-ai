@@ -422,9 +422,9 @@ $("go2").onclick = async () => {
   for (const file of T2.files) {
     $("status2").textContent = "Working on " + file.name + " …";
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer()); const src = await openPdf(bytes.slice()); const hits = []; const missing = new Set(), found = new Set();
+      const bytes = new Uint8Array(await file.arrayBuffer()); const src = await openPdf(bytes.slice()); const hits = []; const missing = new Set(), found = new Set(); let typed = 0;
       for (let i = 1; i <= src.numPages; i++) {
-        const tc = await (await src.getPage(i)).getTextContent();
+        const tc = await (await src.getPage(i)).getTextContent(); typed += tc.items.filter(it => it.str && it.str.trim()).length;
         // horizontal text pieces, in reading order. Some PDFs split "ID 123" into several pieces, so pieces on one line are tried together.
         const its = tc.items.filter(it => it.str && Math.abs(it.transform[1]) <= .01 && Math.abs(it.transform[2]) <= .01).map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, fs: Math.hypot(it.transform[0], it.transform[1]) || it.height }));
         const used = new Set();
@@ -487,6 +487,16 @@ $("go2").onclick = async () => {
         }
       }
       const o = document.createElement("div"); o.className = "o send";
+      // A file with no typed text at all holds only pictures of pages, so no code in it can be read. The usual one is the coded scan from step 1
+      // (this tool stamps it as its producer): its codes are painted into the page pictures. Say so, and offer nothing to save.
+      if (!typed) {
+        let coded = false; try { coded = ((await src.getMetadata()).info || {}).Producer === "Name Shield"; } catch {}
+        o.className = "o"; o.innerHTML = "<h4></h4><p class='warn'></p><p></p>"; o.querySelector("h4").textContent = file.name;
+        o.querySelector(".warn").textContent = coded ? "This is the coded scan itself, so there are no codes here to replace." : "This file has no typed text, only pictures of pages, so the codes in it cannot be read.";
+        o.lastChild.textContent = coded ? "Its codes are part of the page pictures. Choose the files that came back instead: typed feedback that says ID 123 where a name would go. For the papers with their names, use your original scan; the printable key lists each code beside its name."
+          : "This step needs a PDF whose ID 123 codes are typed text, not a scan or a photo of a page. If this came back as pictures, ask for it as a typed PDF, or match the codes by hand with the printable key.";
+        $("out2").appendChild(o); done++; continue;
+      }
       o.innerHTML = "<h4></h4><p>" + hits.length + " name" + (hits.length === 1 ? "" : "s") + " placed for " + found.size + " student" + (found.size === 1 ? "" : "s") + "." + (missing.size ? ' <span class="warn">Codes not in your key: ' + [...missing].join(", ") + ".</span>" : "") + (hits.length ? "" : ' <span class="warn">No “ID 123” codes were found in this file.</span>') + extra + '</p><button class="btn pri">Save</button>';
       o.querySelector("h4").textContent = name; o.querySelector("button").onclick = () => download(outBytes, name, "application/pdf"); $("out2").appendChild(o);
       // One PDF for each student, all in one .zip: that student's pages from this file and, if an original scan was chosen and it matched, their own paper behind them.
