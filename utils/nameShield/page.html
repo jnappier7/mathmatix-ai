@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<!-- The same policy is sent as a response header by utils/nameShield/index.js. It is repeated here so the page stays locked down even if a header is lost. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Name Shield | MATHMATIX</title>
+<link rel="stylesheet" href="/css/name-shield.css?v=__ASSET_VERSION__">
+</head>
+<body>
+<header>
+  <a class="back" href="/">&larr; Back to my dashboard</a>
+  <h1>Name Shield</h1>
+  <p>Hides student names on scanned tests and replaces them with codes. Everything happens in your browser, on this computer. <b>Your scans are never uploaded:</b> this page is blocked from sending anything to any server, including this one.</p>
+  <p class="ver">Version 4 · December 15, 2026 · one file per student, several scans at once, pages you can reorder</p>
+</header>
+<div class="wrap">
+  <div class="tabs">
+    <button id="tab1" class="on">1 · Hide names (before you send a scan)</button>
+    <button id="tab2">2 · Put names back (on what you get back)</button>
+  </div>
+
+  <!-- ============================== TAB 1 ============================== -->
+  <section id="t1">
+    <div class="card">
+      <h2><span class="n">1</span>Choose the scans</h2>
+      <div id="drop1" class="drop"><b>Drop the scanned PDFs here</b>, one or several, or click to choose them.<input id="file1" type="file" accept="application/pdf,.pdf" multiple class="hide"></div>
+      <div class="bar hide" id="bar0"><i></i></div>
+      <div id="info1" class="hint"></div>
+    </div>
+
+    <div id="work" class="hide">
+      <div class="card">
+        <h2><span class="n">2</span>Tell it where each student starts</h2>
+        <div class="hint">Set how many pages each student has, then press Apply. Green bar = first page of a student. If someone has an extra or missing page, tick or untick “new student” under that page.</div>
+        <div style="overflow:auto"><table class="st scans" id="scans"></table></div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" id="addscan">Add another scan</button><input id="fileadd" type="file" accept="application/pdf,.pdf" multiple class="hide">
+          <span class="hint" style="margin:0">Each scan gets its own coded file and its own key, and no code is used twice.</span>
+        </div>
+        <div class="row fixrow">
+          <b>Pages out of order?</b>
+          <label id="fixwrap" class="hide">In <select id="fixscan"></select></label>
+          <button class="btn" id="swap2" title="Turns 2, 1, 4, 3 … into 1, 2, 3, 4 …">Swap every two pages</button>
+          <button class="btn" id="revall" title="For a stack that went through the scanner last page first">Reverse the whole scan</button>
+          <button class="btn" id="undo" disabled>Undo</button>
+          <span class="hint" style="margin:0;flex-basis:100%">“Swap every two pages” is for a stack scanned back side first; with several scans it changes only the scan you pick here. To move one page, drag it onto the spot where it belongs, or use the ◀ ▶ on the page. A page dropped on another student’s page joins that student.</span>
+        </div>
+        <div id="thumbs" class="thumbs"></div>
+      </div>
+
+      <div class="card">
+        <h2><span class="n">3</span>Cover the names</h2>
+        <div class="hint">Drag a black box to move it. Drag any white square on its edge to make it longer, shorter, taller, or thinner. The box turns see-through while you drag so you can line it up; when you let go, and in the saved file, it is solid black. Cover the name and nothing else: leave the score visible.</div>
+        <div class="ed">
+          <div class="stage" id="stage"><canvas id="edc"></canvas></div>
+          <div class="side">
+            <div><h3>Box positions for…</h3>
+              <select id="layout"><option value="alg">Algebra tests</option><option value="geo">Geometry tests</option><option value="other">Something else</option></select>
+              <div class="hint">Your box positions are remembered for each kind. With several scans, this sets the kind for the scan this page came from.</div></div>
+            <div class="pager"><button class="btn" id="prev">◀</button><b id="pgl">Page 1</b><button class="btn" id="next">▶</button></div>
+            <div class="pager"><span>Move this page:</span><button class="btn" id="mvl">◀ earlier</button><button class="btn" id="mvr">later ▶</button></div>
+            <div><label><input type="checkbox" id="isstart"> This page starts a new student</label></div>
+            <div>
+              <h3>When I move a box, change…</h3>
+              <label><input type="radio" name="scope" value="tpl" checked> <span id="scopel">every first page</span></label><br>
+              <label><input type="radio" name="scope" value="one"> only this page</label>
+            </div>
+            <div class="row">
+              <button class="btn" id="addbox">Add a box</button>
+              <button class="btn" id="rmbox">Remove last box</button>
+            </div>
+            <div><button class="btn" id="resetpg">Reset this page to the standard boxes</button></div>
+            <div class="hint" id="pgnote"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="n">4</span>Check the students <span class="hint" style="font-weight:400">(names are optional)</span></h2>
+        <div class="hint">Each row is one paper. The picture is exactly what the box on the first page will hide. <b>If you cannot see the whole name in a picture, the box is not covering it</b>: click that page above and move the box. Typing the name is optional: it lets step 2 print real names later and keeps the same code for that student on every test.</div>
+        <details>
+          <summary>Optional: class list and earlier keys (keeps each student’s code the same every time)</summary>
+          <div class="row" style="align-items:flex-start;margin-top:8px">
+            <div style="flex:1;min-width:260px"><label>Class list, one name per line:</label><textarea id="roster" placeholder="First Last&#10;First Last"></textarea></div>
+            <div style="flex:1;min-width:260px">
+              <label>Earlier key files (.json) from this tool:</label><br>
+              <input id="prevkeys" type="file" accept=".json,application/json" multiple>
+              <div class="hint" id="prevnote"></div>
+            </div>
+          </div>
+        </details>
+        <datalist id="names"></datalist>
+        <div style="overflow:auto;margin-top:8px"><table class="st" id="sttab"></table></div>
+        <div id="stwarn" class="warn"></div>
+      </div>
+
+      <div class="card">
+        <h2><span class="n">5</span>Make the coded scan</h2>
+        <div class="row">
+          <label>Scan quality:
+            <select id="qual"><option value="1650">Standard (smaller file)</option><option value="2000">High (clearer handwriting)</option></select>
+          </label>
+          <button class="btn go" id="go">Hide names and add codes</button>
+        </div>
+        <div class="bar hide" id="bar1"><i></i></div>
+        <div id="status1" class="hint"></div>
+        <div id="out1" class="hide"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>What this does and does not protect</summary>
+        <ul class="tight">
+          <li>Each page is rebuilt as a picture with the boxes painted in, so the name under a box is gone, not just covered. Any hidden text layer and the file’s properties are dropped too.</li>
+          <li>It only hides what is under a box. A name written in the margin, inside an answer, or in a teacher’s note is still there. Add a box on that page, and flip through the coded scan before you send it.</li>
+          <li>The key files contain names. Keep them out of any folder you share or connect to another service.</li>
+          <li>Handwriting stays visible. Check your school’s policy on sending student work to outside services.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================== TAB 2 ============================== -->
+  <section id="t2" class="hide">
+    <div class="card">
+      <h2><span class="n">1</span>Choose the files that came back</h2>
+      <div class="hint">These are PDFs that say <b>ID 123</b> where a name would go (feedback sheets, packets).</div>
+      <div id="drop2" class="drop"><b>Drop the coded PDFs here</b>, or click to choose them.<input id="file2" type="file" accept="application/pdf,.pdf" multiple class="hide"></div>
+      <div id="info2" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2><span class="n">2</span>Choose your key file(s)</h2>
+      <div class="hint">The <b>.json</b> key you saved when you made the coded scan. You can pick more than one.</div>
+      <input id="keys2" type="file" accept=".json,application/json" multiple>
+      <div id="keyinfo2" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2><span class="n">3</span>Optional: add each student’s paper behind their feedback</h2>
+      <div class="hint">Choose the <b>original scan</b> (the one with the names still on it). Each student’s own pages will be placed right after their feedback, so the two print together. Use one feedback file and its one matching key when you do this.</div>
+      <input id="orig2" type="file" accept="application/pdf,.pdf">
+      <div style="margin-top:6px"><label><input type="checkbox" id="pad2" checked> Start every student on a new sheet (for double-sided printing)</label></div>
+      <div id="originfo2" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2><span class="n">4</span>Optional: one file for each student</h2>
+      <div class="hint">For handing work back digitally, for example as a Canvas comment or an email from your school account. Each student’s pages are saved as a separate PDF named after the student, all together in one .zip. If you chose an original scan above, each file also holds that student’s own paper. A student with no typed name in the key is named by code.</div>
+      <label><input type="checkbox" id="split2"> Also make one PDF for each student</label>
+    </div>
+    <div class="card">
+      <h2><span class="n">5</span>Put the names on</h2>
+      <button class="btn go" id="go2" disabled>Replace codes with names</button>
+      <div class="bar hide" id="bar2"><i></i></div>
+      <div id="status2" class="hint"></div>
+      <div id="out2" class="out"></div>
+    </div>
+  </section>
+</div>
+
+<script src="/vendor/name-shield/pdf.min.js?v=__ASSET_VERSION__"></script>
+<script src="/vendor/name-shield/pdf.worker.min.js?v=__ASSET_VERSION__"></script>
+<script src="/vendor/name-shield/pdf-lib.min.js?v=__ASSET_VERSION__"></script>
+<script src="/js/name-shield.js?v=__ASSET_VERSION__"></script>
+</body>
+</html>

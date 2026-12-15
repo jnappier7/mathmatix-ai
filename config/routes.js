@@ -11,6 +11,7 @@ const Sentry = require('@sentry/node');
 const logger = require('../utils/logger');
 const { applyDobToUser } = require('../utils/dob');
 const { userHasRole, rolesOf } = require('../utils/roleQuery');
+const nameShield = require('../utils/nameShield');
 const { safeReturnTo } = require('../utils/safeReturnTo');
 const { teacherResourceFileAccess } = require('../utils/resourceVisibility');
 const User = require('../models/user');
@@ -1020,6 +1021,9 @@ function registerHtmlRoutes(app) {
   // Solo practice saved to student accounts (models/drillResult.js), per class.
   app.get(['/drill-practice', '/drill-practice.html'], isAuthenticated, isTeacher,
     (req, res) => res.sendFile(path.join(publicDir, 'drill-practice.html')));
+  // Name Shield: hides student names on scanned tests, entirely in the browser. Teachers and admins.
+  // Its page is not in public/ and is not sent with sendFile — utils/nameShield/index.js says why.
+  app.get(['/name-shield', '/name-shield.html'], isAuthenticated, nameShield.requireTeacherOrAdmin, nameShield.nameShieldPage);
   // The free SAT Math practice test — the same funnel as the ACT's.
   const satPracticePage = (req, res) => {
     if (req.isAuthenticated && req.isAuthenticated() && req.user && userHasRole(req.user, 'student')) {
