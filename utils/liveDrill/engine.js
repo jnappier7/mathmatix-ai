@@ -34,7 +34,9 @@ const facts = require('./facts');
 
 const DRILLS = {
   algebra: { file: 'public/courses/algebra/two-minute-drill.html', title: 'Algebra 1' },
-  geometry: { file: 'public/courses/geometry/two-minute-drill.html', title: 'Honors Geometry' },
+  // Proof Reasons. The page publishes Chapters 2 and 3; `extend` adds Chapters 5 and 6 to the bank once it
+  // is loaded (utils/liveDrill/proof/hgeoProofs.js) — the page itself is generated and cannot be edited here.
+  geometry: { file: 'public/courses/geometry/two-minute-drill.html', title: 'Honors Geometry', extend: require('./proof/hgeoProofs') },
   // Fluency mode: a bank owned here (utils/liveDrill/facts.js), typed answers, per-fact tracking.
   facts: { native: facts, title: 'Math Facts', scoring: 'facts', typed: true, trackFacts: true, focus: true },
   // Test Prep (one bank per unit test, built from the teacher's practice test, utils/liveDrill/prep/)
@@ -169,6 +171,8 @@ function getDrill(drillId) {
   if (!bank || typeof bank.makePlay !== 'function' || !bank.BOOKS || !bank.R) {
     throw new Error(`${def.file}: item bank is missing makePlay/BOOKS/R`);
   }
+  // more playbooks in the page's own shape, drawing from the same seeded source (a book the page already has is left alone)
+  if (def.extend) def.extend.install(bank, () => rng.next());
   const drill = { id: drillId, title: def.title, bank, rng };
   cache.set(drillId, drill);
   return drill;
