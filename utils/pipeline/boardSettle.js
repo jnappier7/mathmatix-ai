@@ -22,7 +22,7 @@
  */
 'use strict';
 
-const { dropScratchFragmentPoses, synthesizeAutoClear } = require('./boardSynthesizer');
+const { assignmentAndAttempt, dropScratchFragmentPoses, synthesizeAutoClear } = require('./boardSynthesizer');
 const { demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses, dropValuePoses } = require('./boardContinuity');
 const { applyTurnToLedger } = require('./boardLedger');
 const { hasStartOverIntent } = require('../boardCommandGuard');
@@ -47,6 +47,7 @@ const bare = (text) => String(text == null ? '' : text)
   .replace(/\\(?:left|right|,|;|!)/g, '')
   .replace(/\\cdot|\\times/g, '*')
   .replace(/\\(?=[a-zA-Z])/g, '')
+  .replace(/[−–—]/g, '-')
   .replace(/[{}\s]/g, '')
   .toLowerCase();
 const states = (text, tex) => { const t = bare(tex); return t.length > 0 && bare(text).includes(t); };
@@ -74,11 +75,18 @@ function keepTheStudentsProblem(cmds, { message, tutorText, focusOpen }) {
   if (poses.length === 0) return { commands: cmds, examples: [], dropped: [] };
   const examples = [];
   const dropped = [];
+  // A model pose can survive alongside the synthesizer's correct pose.
+  // Suppress work-only poses without inventing any new, unguarded commands.
+  const split = assignmentAndAttempt(message);
   const byStudent = poses.filter(p => states(message, p.tex));
   const framedAsExample = typeof tutorText === 'string' && EXAMPLE_FRAMING.test(tutorText);
   const out = [];
   for (const c of cmds) {
     if (!c || c.action !== 'pose' || !c.tex) { out.push(c); continue; }
+    if (split && states(split.work, c.tex) && bare(c.tex) !== bare(split.assignment.tex)) {
+      dropped.push(c.tex);
+      continue;
+    }
     if (byStudent.includes(c)) { out.push(c); continue; }
     const inTutorText = states(tutorText, c.tex);
     // A problem is open, the student did not bring this one, and the tutor

@@ -44,6 +44,7 @@
 
 'use strict';
 
+const { oneVarEquation } = require('./boardContinuity');
 const { parseCleanProblem, verifyAnswer, isEquationSideFragment, hasVariableEquation } = require('../mathSolver');
 const { isPosable, isBareValue, answersArithmetic } = require('./boardValue');
 const { normalizeMathOperators, normalizeMathUnicode } = require('../mathUnicodeNormalizer');
@@ -494,8 +495,37 @@ function unwrapMathField(text) {
     .replace(/[ \t]{2,}/g, ' ');
 }
 
+// A request and a student's proposed transformation can both be solvable
+// equations. Parse the request separately, never by choosing the last match.
+// Restrict this override to one explicit equation on each side of a work cue.
+function assignmentAndAttempt(text) {
+  if (typeof text !== 'string' || !text.includes('=')) return null;
+  const parts = unwrapMathField(text).split(/\bI\s+(?:got|wrote|tried|found)\b/i);
+  if (parts.length !== 2) return null;
+  let [request, work] = parts;
+  // Only reverse the order when the student explicitly labels the assignment.
+  // "I got ... then ..." on its own can be two steps of the same exercise.
+  const label = /\b(?:the|my|original)\s+(?:original\s+)?(?:homework|question|problem|equation)\s+(?:is|was|says|reads)\b\s*:?\s*/i;
+  if (!request.includes('=')) {
+    const marker = work.match(label);
+    if (!marker) return null;
+    request = work.slice(marker.index);
+    work = work.slice(0, marker.index);
+  }
+  if (![request, work].every(part => part.split('=').length === 2)) return null;
+  const clause = extractStatedProblemClause(request)
+    || request.match(/\bshow\s+me\s+([^?!\n]+)/i)?.[1].trim()
+    || request.split(label)[1]?.trim();
+  if (!clause || !clause.includes('=') || !looksLikeProblemStatement(clause)) return null;
+  const assignment = detectPosedProblem(clause.replace(/[.,;]$/, ''));
+  if (!assignment || !assignment.tex.includes('=') || !/[a-z]/i.test(assignment.tex)) return null;
+  return { assignment, work };
+}
+
 function detectStudentStatedProblem(rawMessage) {
   if (!rawMessage || typeof rawMessage !== 'string') return null;
+  const split = assignmentAndAttempt(rawMessage);
+  if (split) return split.assignment;
   const studentMessage = unwrapMathField(rawMessage);
   const clause = extractStatedProblemClause(studentMessage);
   const candidates = clause ? [clause, studentMessage] : [studentMessage];
@@ -736,7 +766,8 @@ function normalizeForCompare(s) {
     .replace(/\\div\b|÷/g, '/');
   // strip whitespace and LaTeX structural punctuation/backslashes (this also
   // removes a trailing lone "\" artifact, so "6 \times 7 = 42 \" folds too)
-  return out.replace(/\s+/g, '').replace(/[\\${}()[\]]/g, '');
+  // Strip math delimiters, not grouping: 3(x-4) and 3x-4 are different.
+  return out.replace(/\\[()[\]]/g, '').replace(/\s+/g, '').replace(/[\\${}]/g, '');
 }
 
 function commandsOverlap(a, b) {
@@ -798,7 +829,7 @@ function synthesizeBoardCommands({
     // board to the new one.
     const fresh = NEW_PROBLEM_CUE.test(studentMessage)
       ? detectStudentStatedProblem(studentMessage)
-      : null;
+      : assignmentAndAttempt(studentMessage)?.assignment;
     if (fresh
         && normalizeForCompare(fresh.tex) !== normalizeForCompare(pinnedProblem)) {
       cards.push({ action: 'clear' });
@@ -909,7 +940,13 @@ function synthesizeBoardCommands({
     // Strip a trailing period/space the pose tex may carry so the "= answer"
     // reads cleanly.
     const problemTex = String(pinnedProblem).replace(/[\s.]+$/, '');
-    cards.push({ action: 'verify', tex: `${problemTex} = ${bareAnswerToTex(bareFinal)}` });
+    // An equation already asserts equality. Append a value only to an
+    // expression. For equations use the actual variable, or just the answer
+    // when the input cannot be identified as a single-variable equation.
+    const answer = bareAnswerToTex(bareFinal);
+    const equation = problemTex.includes('=') ? oneVarEquation(problemTex) : null;
+    const lhs = problemTex.includes('=') ? equation?.v : problemTex;
+    cards.push({ action: 'verify', tex: lhs ? `${lhs} = ${answer}` : answer });
   } else if (!finalSol && !bareFinal && pinnedProblem && diagnosis?.isCorrect === true
              && diagnosis.answersBoardProblem === true && observation?.answer?.value
              && pinnedEquationAnswer(pinnedProblem) == null) {
@@ -1146,7 +1183,7 @@ function extractPosableSentence(text) {
  * @returns {{action:'pose', tex:string}|null}
  */
 function synthesizeFallbackPose({ tutorResponse, studentMessage } = {}) {
-  let posed = detectPosedProblem(studentMessage);
+  let posed = assignmentAndAttempt(studentMessage)?.assignment || detectPosedProblem(studentMessage);
   if (!posed) posed = detectPosedProblem(tutorResponse);
   if (posed) return { action: 'pose', tex: posed.tex };
 
@@ -1323,6 +1360,7 @@ function synthesizeWorkedExampleSteps({ tutorResponse } = {}) {
 }
 
 module.exports = {
+  assignmentAndAttempt,
   synthesizeBoardCommands,
   mergeWithLlmCommands,
   dropRedundantPoses,
