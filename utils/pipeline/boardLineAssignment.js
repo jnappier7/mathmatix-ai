@@ -87,4 +87,15 @@ function lineTurn(commands, message, focus) {
   return result;
 }
 
-module.exports = { lineTurn };
+// A check of an already verified line must not append another solution.
+function rechecksLine(message, current) {
+  const task = label.exec(current?.problemTex || '');
+  if (!task || !current.steps?.some(s => s.action === 'verify' && matches(s.tex, task))) return false;
+  const text = String(message || '');
+  const attempt = lineTurn([], text, current.problemTex);
+  if (!attempt || attempt.some(c => c.action === 'pose')) return false;
+  if (text.includes('=')) return attempt.some(c => c.action === 'verify');
+  return /\b(?:both sides|confirm my equation|check my (?:equation|answer)|is my equation (?:right|correct))\b/i.test(text);
+}
+
+module.exports = { lineTurn, rechecksLine };

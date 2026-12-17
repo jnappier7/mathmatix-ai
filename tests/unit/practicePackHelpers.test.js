@@ -199,3 +199,31 @@ describe('activeCourseModuleSkills (packs match TODAY\'S module, not stale maste
     jest.restoreAllMocks();
   });
 });
+
+describe('explicit practice pack targeting', () => {
+  const Problem = require('../../models/problem');
+  const { selectProblemsForPack } = router.__helpers;
+  const item = (prompt, n) => ({ prompt, problemId: String(n), skillId: 'act-linear-functions-models', answer: 2 });
+  afterEach(() => jest.restoreAllMocks());
+  test('reject mislabeled nonlinear items before deciding whether to widen difficulty', async () => {
+    const bad = ['f(x) = 4x^2 + 2x + 4', 'x² + 1', 'x^{2}', '2^x'].map(item);
+    const good = item('Find the slope of the line through (2, 1) and (3, 3).', 7);
+    jest.spyOn(Problem, 'find').mockReturnValueOnce({ limit: async () => bad })
+      .mockReturnValue({ limit: async () => [...bad,good] });
+    expect(await selectProblemsForPack({}, {skillId:'act-linear-functions', count:1})).toEqual([good]);
+  });
+  test('no unrelated grade fallback on empty selected skill', async () => {
+    jest.spyOn(Problem, 'find').mockImplementation(query => ({
+      limit: async () => query.skillId ? [] : [item('Add two fractions.', 1)]
+    }));
+    expect(await selectProblemsForPack({}, {skillId:'act-linear-functions-models', count:1})).toEqual([]);
+    expect(Problem.find.mock.calls.every(([query]) => query.skillId)).toBe(true);
+  });
+});
+
+test('explicit practice pack link in mobile Practice reaches the dashboard picker', () => {
+  const read = file => require('fs').readFileSync(require('path').join(__dirname, '../../public', file), 'utf8');
+  const nav = read('js/bottom-nav.js');
+  expect(nav).toContain('id="mbn-pack" href="/student-dashboard.html#practice-pack-slot"');
+  expect(read('student-dashboard.html')).toContain('id="practice-pack-slot"');
+});

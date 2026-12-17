@@ -309,7 +309,13 @@ async function selectProblemsForPack(user, options = {}) {
       }
     }).limit(needed * PAPER_OVERSAMPLE);
 
-    if (forPaper(skillProblems).length < needed) {
+    // Some ACT linear models records actually ask about quadratic rates.
+    // Reject these before checking supply and again after widening difficulty.
+    const linear = sidCandidates.some(id => /^act-linear-functions(?:-models)?$/i.test(id));
+    const eligible = items => forPaper(linear ? items.filter(p =>
+      !/(?:[xy]\s*(?:[²³]|\^\s*\{?\s*[2-9])|\d\s*\^\s*\{?\s*x|\b(?:quadratic|parabola|exponential)\b)/i.test(p.prompt)
+    ) : items);
+    if (eligible(skillProblems).length < needed) {
       skillProblems = await Problem.find({
         skillId: { $in: sidCandidates },
         isActive: true,
@@ -319,7 +325,7 @@ async function selectProblemsForPack(user, options = {}) {
 
     // Written-answer items first; multiple choice only where the question
     // stands without its choices (a practice page prints none).
-    const shuffled = forPaper(skillProblems.sort(() => Math.random() - 0.5));
+    const shuffled = eligible(skillProblems.sort(() => Math.random() - 0.5));
     const selected = shuffled.slice(0, needed);
 
     for (const p of selected) {
@@ -330,7 +336,7 @@ async function selectProblemsForPack(user, options = {}) {
 
   // If skill-based selection still returned nothing usable, fall back to
   // grade-band general problems so the user always gets *some* worksheet.
-  if (problems.length === 0 && !strict) {
+  if (problems.length === 0 && !strict && !skillId && !skillIds?.length) {
     const gradeBand = gradeLevelToBand(resolveGradeLevel(user)) || thetaToGradeBand(theta);
     return await selectFallbackProblems({ count, gradeBand, targetDifficulty });
   }
@@ -509,7 +515,7 @@ router.get('/preview', isAuthenticated, async (req, res) => {
     if (problems.length === 0) {
       return res.json({
         success: false,
-        message: 'No problems available for your current level. Try completing the screener first!'
+        message: skillId ? 'No printable problems available for this skill. Choose another skill.' : 'No problems available for your current level. Try completing the screener first!'
       });
     }
 
@@ -555,7 +561,7 @@ router.get('/generate', isAuthenticated, async (req, res) => {
 
     if (problems.length === 0) {
       return res.status(404).json({
-        error: 'No problems available for your current level. Try completing the screener first!'
+        error: skillId ? 'No printable problems available for this skill. Choose another skill.' : 'No problems available for your current level. Try completing the screener first!'
       });
     }
 
@@ -775,7 +781,7 @@ router.get('/generate-for-child', isAuthenticated, async (req, res) => {
 
     if (problems.length === 0) {
       return res.status(404).json({
-        error: 'No problems available for this student\'s level yet.'
+        error: skillId ? 'No printable problems available for this skill. Choose another skill.' : 'No problems available for this student\'s level yet.'
       });
     }
 
