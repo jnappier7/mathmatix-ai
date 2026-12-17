@@ -25,6 +25,7 @@ jest.mock('../../utils/openaiClient', () => ({
 }));
 
 jest.mock('../../utils/mathSolver', () => ({
+  extractEquationAroundEquals: jest.requireActual('../../utils/mathSolver').extractEquationAroundEquals,
   processMathMessage: jest.fn(() => ({ hasMath: false, problem: null, solution: null })),
   parseCleanProblem: jest.fn(() => ({ hasMath: false, problem: null, solution: null })),
   verifyAnswer: jest.fn(() => null),
@@ -494,6 +495,27 @@ describe('Pipeline Integration: runPipeline', () => {
       else process.env.WORK_BOARD = ORIGINAL_WORK_BOARD;
       if (ORIGINAL_FLAG === undefined) delete process.env.STRUCTURED_TUTOR_RESPONSE;
       else process.env.STRUCTURED_TUTOR_RESPONSE = ORIGINAL_FLAG;
+    });
+
+    test('a stale point-slope pose cannot own the next student correction', async () => {
+      process.env.STRUCTURED_TUTOR_RESPONSE = 'false';
+      const user = mockUser();
+      const conversation = mockConversation([]);
+      const turns = [
+        ['Slope 3 through (-5,2). I got y-2=3(x-5).', 'Check the sign.', 'pose', '-2=3(x-5)'],
+        ['How do I remember?', 'Think of removing a debt.', 'pose', 'y-4=2(x+3)'],
+        ['I get y - 2 = 3(x + 5). Is that right?', 'Yes, that checks out!', 'verify', 'y-2=3(x+5)'],
+      ];
+      for (const [input, reply, action, tex] of turns) {
+        conversation.messages.push({ role: 'user', content: input });
+        mockLLMResponse(reply + ' <BOARD action="' + action + '" tex="' + tex + '" />');
+        const result = await runPipeline(input, buildCtx(user, conversation));
+        conversation.messages.push({ role: 'assistant', content: result.text });
+        expect(conversation.boardLedger.current.problemTex).toContain('(-5,2)');
+        expect(result.boardCommands.some(c => c.action === 'verify')).toBe(action === 'verify');
+      }
+      expect(conversation.boardProblem).toBeNull();
+      expect(conversation.boardLedger.current.steps.at(-1).tex).toBe('y-2=3(x+5)');
     });
 
     test('problem_introduction with no pose backfills a verbatim pose', async () => {

@@ -23,7 +23,10 @@
 'use strict';
 
 const { assignmentAndAttempt, dropScratchFragmentPoses, synthesizeAutoClear } = require('./boardSynthesizer');
-const { demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses, dropValuePoses } = require('./boardContinuity');
+const { answersProblem, demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses, dropValuePoses } = require('./boardContinuity');
+const { isWorkBoardEnabled } = require('../featureFlags');
+const { lineTurn } = require('./boardLineAssignment');
+
 const { applyTurnToLedger } = require('./boardLedger');
 const { hasStartOverIntent } = require('../boardCommandGuard');
 
@@ -124,6 +127,21 @@ function dropFillIns(commands) {
   return { commands: kept, dropped: list.length - kept.length };
 }
 
+// A constant in an intermediate equation is not a student answer.
+// Keep standalone values, explicit roots and equivalent numeric expressions.
+function unstatedRoot(tex, message) {
+  const root = /^([a-z])\s*=\s*([+-]?\d+(?:\.\d+)?)$/i.exec(String(tex).trim());
+  if (!root) return false;
+  const text = message.replace(/[−–—]/g, '-');
+  const isolated = new RegExp('(?:^|[^a-z0-9*+./-])' + root[1] + '\\s*=\\s*([+0-9./()-]+)', 'gi');
+  const { valueOf } = require('./boardValue');
+  for (const [, rhs] of text.matchAll(isolated)) {
+    const value = valueOf(rhs.replace(/\.$/, ''));
+    if (value && value.n / value.d === Number(root[2])) return false;
+  }
+  return /\d\s*[a-z]\s*[+-]\s*\d+\s*=/i.test(text);
+}
+
 function settleBoardTurn({
   commands, message = '', pinTex = null, lastBoardAction = null, ledger = null,
   now = new Date(), assistanceFor = null, sourceRef = null, tutorText = null,
@@ -169,6 +187,19 @@ function settleBoardTurn({
   cmds = fold.commands;
   events.folded = fold.folded;
 
+  const line = isWorkBoardEnabled() && lineTurn(cmds, message, pinTex || (lastBoardAction !== 'verify' && focusTex));
+  if (line) cmds = line;
+  else if (focusTex && message && !cmds.some(c => c.action === 'pose')) {
+    const exampleOnly = /\b(?:for|on|in) (?:the |our |that |this |your )?(?:practice |parallel |similar )?example\b/i.test(tutorText || '')
+      && !/\b(?:homework|original|assignment)\b/i.test(tutorText || '');
+    cmds = cmds.filter(c => {
+      if (!['resolve','verify'].includes(c.action)) return true;
+      if (exampleOnly && c.action === 'verify') return false;
+      if (!message.includes('=') || !answersProblem(c.tex, focusTex)) return true;
+      return !unstatedRoot(c.tex, message);
+    });
+  }
+
   const beforeLen = cmds.length;
   cmds = synthesizeAutoClear({ commands: cmds, previousProblemTex: pinTex });
   events.autoCleared = cmds.length > beforeLen;
@@ -181,7 +212,8 @@ function settleBoardTurn({
   if (cycleCards.length > 0) {
     nextLast = cycleCards[cycleCards.length - 1].action;
     const poseCard = [...cycleCards].reverse().find(c => c.action === 'pose');
-    if (poseCard && poseCard.tex) pin = { tex: poseCard.tex };
+    if (line && nextLast === 'verify') pin = null;
+    else if (poseCard && poseCard.tex) pin = { tex: poseCard.tex };
     else if (nextLast === 'verify' || nextLast === 'clear') pin = null;
   }
 
