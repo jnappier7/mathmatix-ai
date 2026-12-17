@@ -497,21 +497,26 @@ describe('Pipeline Integration: runPipeline', () => {
       else process.env.STRUCTURED_TUTOR_RESPONSE = ORIGINAL_FLAG;
     });
 
-    test('a stale point-slope pose cannot own the next student correction', async () => {
+    test.each([
+      'You’ve written the left-hand side. What should it equal, using the slope and the point’s x-coordinate?',
+      'Your sign is fixed now. What expression do you get when you put that together with the slope?',
+      'Let’s check your result by substituting it into the original equation. What do you get on each side?',
+      'What does the slope tell you about how y changes when x increases by 1?',
+    ])('a verified line gets a consistent verdict despite %s', async (feedback) => {
       process.env.STRUCTURED_TUTOR_RESPONSE = 'false';
       const user = mockUser();
       const conversation = mockConversation([]);
       const turns = [
         ['Slope 3 through (-5,2). I got y-2=3(x-5).', 'Check the sign.', 'pose', '-2=3(x-5)'],
         ['How do I remember?', 'Think of removing a debt.', 'pose', 'y-4=2(x+3)'],
-        ['For my line through (-5, 2) with slope 3 I get y - 2 = 3(x + 5). Is that right?', 'You’ve written the left-hand side. What should it equal, using the slope and the point’s x-coordinate?', 'verify', 'y-2=3(x+5)'],
+        ['For my line through (-5, 2) with slope 3 I get y - 2 = 3(x + 5). Is that right?', feedback, 'verify', 'y-2=3(x+5)'],
       ];
       for (const [input, reply, action, tex] of turns) {
         conversation.messages.push({ role: 'user', content: input });
         mockLLMResponse(reply + ' <BOARD action="' + action + '" tex="' + tex + '" />');
         const result = await runPipeline(input, buildCtx(user, conversation));
         conversation.messages.push({ role: 'assistant', content: result.text });
-        if (action === 'verify') expect(result.text).toMatch(/both sides|both the point/i);
+        if (action === 'verify') expect(result.text).toMatch(/^Yes, your equation matches both the point and the slope/);
         expect(conversation.boardLedger.current.problemTex).toContain('(-5,2)');
         expect(result.boardCommands.some(c => c.action === 'verify')).toBe(action === 'verify');
       }

@@ -25,7 +25,7 @@
 const { assignmentAndAttempt, dropScratchFragmentPoses, synthesizeAutoClear } = require('./boardSynthesizer');
 const { answersProblem, demoteNonAnswerVerifies, promoteAnswerResolves, dropAnswerPoses, foldRestatedPoses, dropValuePoses } = require('./boardContinuity');
 const { isWorkBoardEnabled } = require('../featureFlags');
-const { lineTurn } = require('./boardLineAssignment');
+const { lineTurn, rechecksLine } = require('./boardLineAssignment');
 
 const { applyTurnToLedger } = require('./boardLedger');
 const { hasStartOverIntent } = require('../boardCommandGuard');
@@ -188,7 +188,10 @@ function settleBoardTurn({
   events.folded = fold.folded;
 
   const line = isWorkBoardEnabled() && lineTurn(cmds, message, pinTex || (lastBoardAction !== 'verify' && focusTex));
-  if (line) {
+  if (isWorkBoardEnabled() && lastBoardAction === 'verify' && rechecksLine(message, ledger?.current)) {
+    cmds = [];
+    events.studentLineRechecked = true;
+  } else if (line) {
     cmds = line;
     // Only lineTurn's exact point and slope check can set this signal.
     if (line.some(c => c.action === 'verify')) events.studentLineVerified = true;
@@ -203,6 +206,16 @@ function settleBoardTurn({
     });
   }
 
+  // A pose starts a new answer scope, even when two tasks share an answer.
+  const seenAnswers = new Set((ledger?.current?.steps || []).filter(c => c.action === 'verify').map(c => bare(c.tex)));
+  cmds = cmds.filter(c => {
+    if (c.action === 'pose' || c.action === 'clear') seenAnswers.clear();
+    if (c.action !== 'verify') return true;
+    const key = bare(c.tex);
+    if (seenAnswers.has(key)) return false;
+    seenAnswers.add(key);
+    return true;
+  });
   const beforeLen = cmds.length;
   cmds = synthesizeAutoClear({ commands: cmds, previousProblemTex: pinTex });
   events.autoCleared = cmds.length > beforeLen;

@@ -81,7 +81,7 @@
     'padding-bottom:calc(var(--mm-nav-h,64px) + 16px) !important;',
     'max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}}',
     // Practice sheet
-    '.mbn-sheet{position:fixed;left:0;right:0;bottom:0;z-index:8999;background:var(--cr-bg-panel,#fff);',
+    '.mbn-sheet{max-height:85vh;overflow-y:auto;position:fixed;left:0;right:0;bottom:0;z-index:8999;background:var(--cr-bg-panel,#fff);',
     'border-radius:16px 16px 0 0;box-shadow:0 -12px 40px rgba(20,15,45,.25);',
     'padding:14px 16px calc(72px + env(safe-area-inset-bottom,0px));transform:translateY(105%);transition:transform .25s ease}',
     '.mbn-sheet.open{transform:none}',
@@ -89,7 +89,7 @@
     '@media (prefers-reduced-motion:reduce){.mbn-sheet{transition:none}}',
     '[data-theme="dark"] .mbn-sheet{background:#1C1A2B;color:#ECE9F7}',
     '.mbn-sheet h3{margin:2px 2px 10px;font-size:16px}',
-    '.mbn-act{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;',
+    '.mbn-act{text-decoration:none;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;',
     'border:1px solid rgba(120,110,160,.18);border-radius:14px;padding:13px 14px;font-family:inherit;',
     'font-size:14px;font-weight:600;color:inherit;cursor:pointer;margin-bottom:8px}',
     '.mbn-act:disabled{opacity:.45;cursor:default}',
@@ -142,6 +142,7 @@
       '<h3>🎯 Practice</h3>' +
       '<button class="mbn-act" id="mbn-arcade" type="button">🕹️ Arcade<span class="d">Games on any skill — beat the clock or play the computer</span></button>' +
       '<button class="mbn-act" id="mbn-warmup" type="button">🔁 Review warm-up<span class="d">Quick spaced review of skills coming due</span></button>' +
+      '<a class="mbn-act" id="mbn-pack" href="/student-dashboard.html#practice-pack-slot" target="_blank" rel="noopener">🖨️ Practice Pack<span class="d">Choose a skill and print a worksheet</span></a>' +
       '<button class="mbn-act" id="mbn-acttest" type="button">📝 ACT practice test<span class="d">Full timed section · all-new questions</span></button>' +
       '<button class="mbn-act" id="mbn-sattest" type="button">📝 SAT practice test<span class="d">Full timed section · 44 questions, 70 minutes</span></button>' +
       '<button class="mbn-act" id="mbn-psattest" type="button">📝 PSAT practice test<span class="d">Full timed section · 44 questions, 70 minutes</span></button>' +

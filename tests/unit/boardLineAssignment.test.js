@@ -63,3 +63,21 @@ test('legitimate final work after an intermediate survives',()=>{
   const result=turn(open(),'3x-12=15, so x=27/3',verify('x=9'));
   expect(result.lastBoardAction).toBe('verify');
 });
+
+test('Maria: a check after a solve cannot add a second answer or reopen the card', () => {
+  const start = turn(null, 'My homework says slope 4 through (-2, 5). I got y-5=4(x-2).');
+  const answer = 'y-5=4(x+2)';
+  const solved = turn(start, answer);
+  for (const message of ['Both sides are 0, and the slope is 4. Does that confirm my equation?', answer]) {
+    const result = settleBoardTurn({
+      message, ledger: JSON.parse(JSON.stringify(solved.ledger)), lastBoardAction: 'verify',
+      commands: [pose(answer), verify(answer), verify('y=4x+13')]
+    });
+    expect(result.commands).toEqual([]);
+    expect(result.ledger.current.steps).toEqual([verify(answer)]);
+    expect(result.lastBoardAction).toBe('verify');
+  }
+  const next = turn(solved, 'New line through (2,1) with slope 3.');
+  expect(next.ledger.current.problemTex).toContain('(2,1)');
+  expect(next.ledger.current.steps).toEqual([]);
+});
