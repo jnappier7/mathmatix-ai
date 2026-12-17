@@ -1,7 +1,7 @@
 # Dockerfile - Simplified
 
 # 1. Start with a lean Node.js image
-FROM mongo:8.0-jammy AS stagedb
+FROM mongo:7.0 AS stagedb
 FROM node:20-bookworm-slim
 COPY --from=stagedb /usr/bin/mongod /usr/local/bin/mongod
 
