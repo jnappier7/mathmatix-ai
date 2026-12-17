@@ -142,6 +142,13 @@ const __mainTextQueue = [];
 const __installMockRouter = () => {
   callLLM.mockImplementation((_model, messages) => {
     const sys = messages.find(m => m.role === 'system')?.content || '';
+    // These side calls must never consume the next scripted tutor turn.
+    if (sys.includes('CONCEPTUAL question') || sys.startsWith('You classify a math tutor')) {
+      const verdict = sys.includes('CONCEPTUAL question') ? 'unclear' : 'neither';
+      return Promise.resolve({
+        choices: [{ message: { content: JSON.stringify({ verdict, confidence: 0 }) } }],
+      });
+    }
     if (sys.includes('math answer engine')) {
       return Promise.resolve({
         choices: [{ message: { content: '{"answer":"unknown","form":"unknown"}' } }],
@@ -187,6 +194,28 @@ describe('Pipeline Integration: runPipeline', () => {
     jest.clearAllMocks();
     __mainTextQueue.length = 0;
     __installMockRouter();
+  });
+
+  test('a conceptual grading call cannot consume the combined-step tutor response', async () => {
+    const { applyTurnToLedger } = require('../../utils/pipeline/boardLedger');
+    const tex = '3(x-4)=15';
+    const student = 'add 12 to both sides so 3x = 27 and x = 27/3. is that right?';
+    const conversation = mockConversation([
+      { role: 'assistant', content: 'What would you undo next?' },
+      { role: 'user', content: student },
+    ], {
+      boardProblem: { tex }, lastBoardAction: 'resolve',
+      boardLedger: applyTurnToLedger(null, [
+        { action: 'pose', tex }, { action: 'resolve', tex: '3x-12=15' },
+      ]),
+    });
+    mockLLMResponse('How can you isolate x? <BOARD action="apply" op="add 12 to both sides" /> <BOARD action="resolve" tex="3x=27" />');
+    const result = await runPipeline(student, buildCtx(mockUser(), conversation));
+    expect(result.boardCommands).toEqual([
+      { action: 'apply', op: 'add 12 to both sides' }, { action: 'resolve', tex: '3x=27' },
+    ]);
+    expect(conversation.boardProblem.tex).toBe(tex);
+    expect(conversation.boardLedger.current.steps.slice(-2)).toEqual(result.boardCommands);
   });
 
   test('PATH 1: correct answer → confirm + tier2 XP', async () => {

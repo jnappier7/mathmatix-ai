@@ -34,7 +34,7 @@
 'use strict';
 
 const { parseLine } = require('./checkWorkSteps');
-const { answersArithmetic, isPosable, isBareValue } = require('./boardValue');
+const { statedValue, answersArithmetic, isPosable, isBareValue } = require('./boardValue');
 
 const SAMPLE_POINTS = [-3.7, -1.3, 0.6, 1.9, 2.8, 4.1, 6.3];
 const REL_TOL = 1e-6;
@@ -130,6 +130,17 @@ function demoteNonAnswerVerifies(commands, problemTex = null) {
   let focus = problemTex || null;
   for (const c of list) {
     if (c && c.action === 'pose' && c.tex) focus = c.tex;
+    // All producers converge here. A correct answer to a side question
+    // must not certify a different equation, even on a restored board.
+    if (c && c.action === 'verify') {
+      // A model can also echo the entire pinned equation with an appended
+      // answer. That isn't a substitution check or an isolated variable.
+      const line = String(c.tex || '');
+      const end = line.lastIndexOf('=');
+      if (end > 0 && normLine(line.slice(0, end)) === normLine(focus)
+          && oneVarEquation(focus) && statedValue(line.slice(end + 1))) continue;
+      if (linearVerdict(c.tex, focus, true) === false) continue;
+    }
     // …and a VALUE that is not the value of the arithmetic problem in focus is
     // not its answer either: "2/2" (the student's reply to a side question)
     // closed 5/6 + 1/4 as Solved (owner's phone, 2026-11-28).
@@ -145,8 +156,7 @@ function demoteNonAnswerVerifies(commands, problemTex = null) {
 // ── The answer line ─────────────────────────────────────────────────────────
 // "x = 6" / "6 = x": a bare variable against a number. Returns the number, or
 // null for anything else (a line of work, a two-variable relation, prose).
-function answerValue(tex) {
-  const eq = oneVarEquation(tex);
+function answerValue(eq) {
   if (!eq) return null;
   const sides = eq.line.text.split('=').map(s => s.trim());
   if (sides.length !== 2) return null;
@@ -169,6 +179,21 @@ function isLinearEquation(eq) {
   return close(pts[2] - pts[1], slope) && close(pts[3] - pts[2], slope) && close((pts[4] - pts[3]) / 1.5, slope);
 }
 
+// Only veto a known contradiction. Unsupported inputs (e.g. systems,
+// partial quadratic solutions) return null. A bare number may disprove a
+// verify but must never promote a side calculation to a solved card.
+function linearVerdict(tex, focus, allowBare = false) {
+  const bare = allowBare && statedValue(tex);
+  const answer = bare ? null : oneVarEquation(tex);
+  const value = bare ? bare.n / bare.d : answerValue(answer);
+  if (!Number.isFinite(value)) return null;
+  const problem = oneVarEquation(focus);
+  if (!problem || (answer && answer.v !== problem.v)) return null;
+  if (!isLinearEquation(problem) || answerValue(problem) !== null) return null;
+  const residual = residualAt(problem, value);
+  return residual === null ? null : Math.abs(residual) <= REL_TOL * Math.max(1, Math.abs(value));
+}
+
 /**
  * Is `answerTex` ("x = 6") THE answer to `problemTex`? True only for a
  * one-root (linear) problem in the same variable that the value satisfies.
@@ -179,14 +204,7 @@ function answersProblem(answerTex, problemTex) {
   // compared exactly. null = not that kind of problem; fall through.
   const arithmetic = answersArithmetic(answerTex, problemTex);
   if (arithmetic !== null) return arithmetic;
-  const value = answerValue(answerTex);
-  if (value === null) return false;
-  const a = oneVarEquation(answerTex);
-  const p = oneVarEquation(problemTex);
-  if (!a || !p || a.v !== p.v || !isLinearEquation(p)) return false;
-  if (answerValue(problemTex) !== null) return false;          // "x = 6" is not a problem
-  const y = residualAt(p, value);
-  return y !== null && Math.abs(y) <= 1e-6 * Math.max(1, Math.abs(value));
+  return linearVerdict(answerTex, problemTex) === true;
 }
 
 /**
@@ -350,7 +368,7 @@ function scaffoldBlankIsGiven(scaffoldTex, problemTex, isWholeBlank) {
   return givens.some(g => residualRatio(problemTex, lb ? `${g} = ${shown}` : `${shown} = ${g}`) !== null);
 }
 
-module.exports = { dropValuePoses, isBareValue,
+module.exports = { oneVarEquation, dropValuePoses, isBareValue,
   residualRatio,
   isUnsolvedEquation,
   demoteNonAnswerVerifies,
