@@ -1930,6 +1930,15 @@ async function runPipeline(message, ctx) {
       }
 
       verified.boardCommands = settled.commands;
+      // A partial-answer prompt can survive the tutor's language checks even
+      // after the student's entire line has passed both mathematical checks.
+      // Restrict the fallback to a short, conflicting completion prompt.
+      if (settled.events.studentLineVerified && typeof verified.text === 'string'
+          && verified.text.length < 300
+          && /^(?:you(?:['’]ve| have)? (?:only )?(?:written|got|given)|that['’]s|you wrote) (?:only )?(?:the )?(?:left|right)(?:[- ]hand)? side\b/i.test(verified.text.trim())
+          && /what (?:should|does|would) (?:it|that) equal|what (?:goes|belongs) on the (?:left|right)/i.test(verified.text)) {
+        verified.text = 'Yes, your equation matches both the point and the slope. What do you get on each side when you plug in the point?';
+      }
       ctx.conversation.lastBoardAction = settled.lastBoardAction;
       // Pin / unpin the canonical board problem so future turns anchor to it
       // instead of re-parsing intermediate scratch work.

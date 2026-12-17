@@ -504,13 +504,14 @@ describe('Pipeline Integration: runPipeline', () => {
       const turns = [
         ['Slope 3 through (-5,2). I got y-2=3(x-5).', 'Check the sign.', 'pose', '-2=3(x-5)'],
         ['How do I remember?', 'Think of removing a debt.', 'pose', 'y-4=2(x+3)'],
-        ['I get y - 2 = 3(x + 5). Is that right?', 'Yes, that checks out!', 'verify', 'y-2=3(x+5)'],
+        ['For my line through (-5, 2) with slope 3 I get y - 2 = 3(x + 5). Is that right?', 'You’ve written the left-hand side. What should it equal, using the slope and the point’s x-coordinate?', 'verify', 'y-2=3(x+5)'],
       ];
       for (const [input, reply, action, tex] of turns) {
         conversation.messages.push({ role: 'user', content: input });
         mockLLMResponse(reply + ' <BOARD action="' + action + '" tex="' + tex + '" />');
         const result = await runPipeline(input, buildCtx(user, conversation));
         conversation.messages.push({ role: 'assistant', content: result.text });
+        if (action === 'verify') expect(result.text).toMatch(/both sides|both the point/i);
         expect(conversation.boardLedger.current.problemTex).toContain('(-5,2)');
         expect(result.boardCommands.some(c => c.action === 'verify')).toBe(action === 'verify');
       }
