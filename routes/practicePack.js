@@ -312,10 +312,10 @@ async function selectProblemsForPack(user, options = {}) {
     // Some ACT linear models records actually ask about quadratic rates.
     // Reject these before checking supply and again after widening difficulty.
     const linear = sidCandidates.some(id => /^act-linear-functions(?:-models)?$/i.test(id));
-    const eligible = items => forPaper(linear ? items.filter(p =>
+    const eligible = items => linear ? items.filter(p =>
       !/(?:[xy]\s*(?:[²³]|\^\s*\{?\s*[2-9])|\d\s*\^\s*\{?\s*x|\b(?:quadratic|parabola|exponential)\b)/i.test(p.prompt)
-    ) : items);
-    if (eligible(skillProblems).length < needed) {
+    ) : items;
+    if (forPaper(eligible(skillProblems)).length < needed) {
       skillProblems = await Problem.find({
         skillId: { $in: sidCandidates },
         isActive: true,
@@ -325,7 +325,7 @@ async function selectProblemsForPack(user, options = {}) {
 
     // Written-answer items first; multiple choice only where the question
     // stands without its choices (a practice page prints none).
-    const shuffled = eligible(skillProblems.sort(() => Math.random() - 0.5));
+    const shuffled = forPaper(eligible(skillProblems).sort(() => Math.random() - 0.5));
     const selected = shuffled.slice(0, needed);
 
     for (const p of selected) {

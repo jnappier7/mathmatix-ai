@@ -138,8 +138,10 @@ describe('a strict select never falls back to the grade band', () => {
     expect(out).toEqual([]);
   });
 
-  test('the student-facing default still falls back (unchanged)', async () => {
-    const out = await selectProblemsForPack(student, { count: 8, skillId: 'no-such-skill' });
+  test('only automatic selection can fall back to the grade band', async () => {
+    jest.spyOn(require("../../models/tutorPlan"), "findOne").mockReturnValueOnce({ select: () => ({ lean: async () => null }) });
+    expect(await selectProblemsForPack(student, { count: 8, skillId: 'no-such-skill' })).toEqual([]);
+    const out = await selectProblemsForPack({ ...student, skillMastery: new Map([['missing', {status:'learning'}]]) }, { count: 8 });
     expect(out.map(p => p.problemId)).toEqual(['p1']);
   });
 
