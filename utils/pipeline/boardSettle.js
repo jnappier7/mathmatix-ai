@@ -188,8 +188,11 @@ function settleBoardTurn({
   events.folded = fold.folded;
 
   const line = isWorkBoardEnabled() && lineTurn(cmds, message, pinTex || (lastBoardAction !== 'verify' && focusTex));
-  if (line) cmds = line;
-  else if (focusTex && message && !cmds.some(c => c.action === 'pose')) {
+  if (line) {
+    cmds = line;
+    // Only lineTurn's exact point and slope check can set this signal.
+    if (line.some(c => c.action === 'verify')) events.studentLineVerified = true;
+  } else if (focusTex && message && !cmds.some(c => c.action === 'pose')) {
     const exampleOnly = /\b(?:for|on|in) (?:the |our |that |this |your )?(?:practice |parallel |similar )?example\b/i.test(tutorText || '')
       && !/\b(?:homework|original|assignment)\b/i.test(tutorText || '');
     cmds = cmds.filter(c => {
