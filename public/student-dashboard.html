@@ -626,6 +626,7 @@
         // Show content, hide loading
         document.getElementById('loading-state').style.display = 'none';
         document.getElementById('dashboard-content').style.display = 'block';
+        window.practicePackManager?.revealPicker();
 
       } catch (error) {
         console.error('Error initializing dashboard:', error);
@@ -1005,7 +1006,7 @@
 <script src="/js/storage-utils.js"></script>
 <script src="/js/sessionManager.js?v=20261014"></script>
 <script src="/js/ux-enhancements.js"></script>
-<script src="/js/practicePack.js?v=20260726a"></script>
+<script src="/js/practicePack.js?v=20261218a"></script>
 <script src="/js/user-nudges.js"></script>
 </body>
 </html>

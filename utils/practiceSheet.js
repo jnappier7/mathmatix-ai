@@ -337,6 +337,17 @@ function layoutScript(cfg) {
       return { el: el, sec: false, g: +el.getAttribute('data-g') || 0, h: Math.ceil(el.getBoundingClientRect().height) };
     });
     items.forEach(function (it) { it.el.remove(); });
+    // Before discarding a row, remeasure compact diagrams in the real column.
+    if (!pack(items, room, WORK.floor)) {
+      items.forEach(function (it) {
+        var diagrams = it.el.querySelectorAll('.p-svg svg, .p-svg img');
+        if (!diagrams.length) return;
+        diagrams.forEach(function (el) { el.style.maxHeight = '100px'; });
+        probe.appendChild(it.el);
+        it.h = Math.ceil(it.el.getBoundingClientRect().height);
+        it.el.remove();
+      });
+    }
     second.remove();
 
     var pages = null, work = WORK.max, dropped = [];

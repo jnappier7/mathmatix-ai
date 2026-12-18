@@ -1931,10 +1931,9 @@ async function runPipeline(message, ctx) {
 
       verified.boardCommands = settled.commands;
       // Only the exact check of the student's own line can establish this verdict.
-      if (settled.events.studentLineVerified) {
-        verified.text = 'Yes, your equation matches both the point and the slope. Substituting the point makes both sides equal.';
-      } else if (settled.events.studentLineRechecked) {
-        verified.text = 'Your saved equation matches both the point and the slope. That completes the line problem.';
+      if (ev.studentLineVerified || ev.studentLineRechecked) {
+        const { lineFeedback } = require('./boardLineAssignment');
+        verified.text = lineFeedback(ctx.user?.selectedTutorId, ev.studentLineRechecked, message);
       }
       ctx.conversation.lastBoardAction = settled.lastBoardAction;
       // Pin / unpin the canonical board problem so future turns anchor to it

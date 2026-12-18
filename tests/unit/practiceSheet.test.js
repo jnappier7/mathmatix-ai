@@ -205,3 +205,27 @@ describe('practice pack routes print through the one sheet', () => {
     expect(src).toMatch(/generateWorksheetHTML\(representative, problems, \{[^}]*blankName: true/);
   });
 });
+
+test('mobile pack picker waits for dashboard visibility and scrolls only once', async () => {
+  let visible = false;
+  const picker = { getClientRects: () => visible ? [{}] : [], scrollIntoView: jest.fn(), focus: jest.fn() };
+  const context = {
+    document: { querySelectorAll: () => [], addEventListener() {}, getElementById: id => id === 'practice-pack-skill' ? picker : null },
+    location: { hash: '#practice-pack-slot' },
+  };
+  const source = fs.readFileSync(require.resolve('../../public/js/practicePack.js'), 'utf8');
+  const manager = require('vm').runInNewContext(source + '\nnew PracticePackManager()', context);
+  manager.revealPicker();
+  expect(picker.focus).not.toHaveBeenCalled();
+  visible = true;
+  manager.revealPicker();
+  manager.revealPicker();
+  expect(picker.scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(picker.focus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+test('a graph-heavy pack retries compact diagrams before dropping rows', () => {
+  const html = sheet({ groups: [{ label: 'Linear', problems: Array.from({ length: 16 }, (_, i) => problem(i, { svg: '<svg></svg>' })) }] });
+  expect(html).toContain("el.style.maxHeight = '100px'");
+  expect(html.indexOf('el.style.maxHeight')).toBeLessThan(html.indexOf('items.splice'));
+});

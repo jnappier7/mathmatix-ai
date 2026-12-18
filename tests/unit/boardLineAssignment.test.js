@@ -81,3 +81,16 @@ test('Maria: a check after a solve cannot add a second answer or reopen the card
   expect(next.ledger.current.problemTex).toContain('(2,1)');
   expect(next.ledger.current.steps).toEqual([]);
 });
+
+test('a follow-up about both sides still reaches the tutor', () => {
+  const solved = turn(null, 'Slope 4 through (-2,5). I get y-5=4(x+2).');
+  const { rechecksLine, lineFeedback } = require('../../utils/pipeline/boardLineAssignment');
+  const current = solved.ledger.current;
+  expect(rechecksLine('Why divide both sides?', current)).toBe(false);
+  expect(rechecksLine('Is y=4x-13 the same?', current)).toBe(false);
+  const equivalent = 'Is y=4x+13 the same?';
+  expect(rechecksLine(equivalent, current)).toBe(true);
+  const replies = ['mr-nappier', 'ms-maria', 'maya', 'bob'].map(id => lineFeedback(id, true, equivalent));
+  expect(new Set(replies).size).toBe(4);
+  replies.forEach(reply => expect(reply).toMatch(/same line.*point.*same slope/));
+});

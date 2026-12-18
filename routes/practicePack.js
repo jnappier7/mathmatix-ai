@@ -452,7 +452,8 @@ async function generateWorksheetHTML(user, problems, options = {}) {
 
   const groups = Object.entries(skillGroups).map(([skillId, probs]) => ({
     label: skillNames[skillId] || '',
-    problems: probs.map(p => ({
+    // Pair diagrams so each tall row can hold two graphs.
+    problems: [...probs].sort((a,b) => Number(Boolean(a.svg)) - Number(Boolean(b.svg))).map(p => ({
       prompt: p.prompt,
       svg: p.svg || '',
       // No choices on a practice page: a multiple-choice item is asked open,
@@ -487,8 +488,9 @@ async function renderWorksheetPdf(html) {
     } catch (e) {
       logger.warn('[PracticePack] sheet layout did not finish — printing unpaginated', { error: e.message });
     }
+    const printed = await page.$$eval('.sheet .p-num, #pool .p-num', nodes => nodes.length);
     // The page sets its own size and margins (@page), one .sheet per page.
-    return toPdfBuffer(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+    return { pdfBuffer: toPdfBuffer(await page.pdf({ preferCSSPageSize: true, printBackground: true })), printed };
   } finally {
     try { await browser.close(); } catch (_) { /* ignore */ }
   }
@@ -568,7 +570,8 @@ router.get('/generate', isAuthenticated, async (req, res) => {
     // Generate HTML (now async for QR code generation)
     const html = await generateWorksheetHTML(user, problems, { title, showAnswerKey });
 
-    const pdfBuffer = await renderWorksheetPdf(html);
+    const { pdfBuffer, printed } = await renderWorksheetPdf(html);
+    res.setHeader('X-Practice-Count', String(printed));
 
     // Set response headers for PDF download
     const fileName = await packFileName(user.firstName, problems);
@@ -577,7 +580,7 @@ router.get('/generate', isAuthenticated, async (req, res) => {
     res.setHeader('Content-Length', pdfBuffer.length);
     res.send(pdfBuffer);
 
-    logger.info(`[PracticePack] Generated ${problems.length}-problem PDF for ${user.firstName}`);
+    logger.info(`[PracticePack] Generated ${printed}-problem PDF for ${user.firstName}`);
 
   } catch (error) {
     logger.error('[PracticePack] PDF generation error:', error);
@@ -787,7 +790,7 @@ router.get('/generate-for-child', isAuthenticated, async (req, res) => {
 
     const html = await generateWorksheetHTML(child, problems, { title, showAnswerKey });
 
-    const pdfBuffer = await renderWorksheetPdf(html);
+    const { pdfBuffer } = await renderWorksheetPdf(html);
 
     const fileName = await packFileName(child.firstName, problems);
     res.setHeader('Content-Type', 'application/pdf');
@@ -859,7 +862,7 @@ router.get('/class-generate-pdf', isAuthenticated, async (req, res) => {
 
     const html = await generateWorksheetHTML(representative, problems, { title, showAnswerKey, blankName: true });
 
-    const pdfBuffer = await renderWorksheetPdf(html);
+    const { pdfBuffer } = await renderWorksheetPdf(html);
 
     const fileName = `class-pack-${skillIds[0].replace(/[^\w.-]+/g, '-')}-${tier}-${Date.now()}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');

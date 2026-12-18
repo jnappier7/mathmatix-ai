@@ -66,7 +66,7 @@ class PracticePackManager {
             🖨️ Print Practice Pack
           </button>
         </div>
-        <div id="practice-pack-status" class="practice-pack-status"></div>
+        <div id="practice-pack-status" role="status" class="practice-pack-status"></div>
       </div>
     `;
 
@@ -76,6 +76,16 @@ class PracticePackManager {
       const answerKey = document.getElementById('practice-pack-answer-key')?.checked || false;
       this.generatePack({ count, skillId, answerKey });
     });
+    this.revealPicker();
+  }
+
+  // Either the skill list or the dashboard can finish loading first.
+  revealPicker() {
+    const picker = document.getElementById('practice-pack-skill');
+    if (location.hash !== '#practice-pack-slot' || !picker?.getClientRects().length || this.revealed) return;
+    this.revealed = true;
+    picker.scrollIntoView({ block: 'center' });
+    picker.focus({ preventScroll: true });
   }
 
   async loadSkills() {
@@ -124,7 +134,8 @@ class PracticePackManager {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `practice-pack-${Date.now()}.pdf`;
+      const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"/\\]+\.pdf)"/i);
+      a.download = filename?.[1] || 'Mathmatix-Practice.pdf';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -133,7 +144,10 @@ class PracticePackManager {
       setTimeout(() => URL.revokeObjectURL(url), 2000);
 
       if (statusEl) {
-        statusEl.textContent = 'PDF downloaded! Print it, work the problems on paper, then upload a photo.';
+        const printed = Number(response.headers.get('X-Practice-Count'));
+        statusEl.textContent = printed && printed < count
+          ? 'PDF ready with ' + printed + ' of ' + count + ' requested problems. Available questions and space on two pages limit the total.'
+          : 'PDF ready. Print it, work the problems on paper, then upload a photo.';
         statusEl.className = 'practice-pack-status success';
       }
 
