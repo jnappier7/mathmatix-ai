@@ -136,6 +136,7 @@
 
     sheet = document.createElement('div');
     sheet.className = 'mbn-sheet';
+    sheet.inert = true;
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-label', 'Practice');
     sheet.innerHTML =
@@ -151,9 +152,14 @@
 
     document.body.classList.add('mbn-space');
     wire();
+    closeSheet();
   }
 
-  function closeSheet() { sheet.classList.remove('open'); }
+  function closeSheet() {
+    sheet.classList.remove('open');
+    sheet.inert = true;
+    nav.querySelector('[data-key="practice"]').setAttribute('aria-expanded', 'false');
+  }
 
   // Close whatever tab-surface is open, returning to the conversation.
   function goHome() {
@@ -179,13 +185,21 @@
       var tab = e.target.closest('.mbn-tab');
       if (!tab) return;
       var key = tab.getAttribute('data-key');
+      if (key === 'practice' && sheet.classList.contains('open')) {
+        closeSheet();
+        syncActive();
+        return;
+      }
       // Every destination starts from home so surfaces never stack.
       goHome();
       if (key === 'courses') {
         var b = document.getElementById('browse-courses-btn');
         if (b) b.click();
       } else if (key === 'practice') {
+        sheet.inert = false;
+        sheet.scrollTop = 0;
         sheet.classList.add('open');
+        tab.setAttribute('aria-expanded', 'true');
       } else if (key === 'progress') {
         var p = document.getElementById('cr-progress-btn');
         if (p) p.click();
@@ -196,6 +210,16 @@
       syncActive();
     });
 
+    // A new tab leaves the original chat mounted. Dismiss the overlay
+    // so returning to the composer cannot activate a test underneath it.
+    sheet.querySelector('#mbn-pack').addEventListener('click', closeSheet);
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && sheet.classList.contains('open')) {
+        closeSheet();
+        nav.querySelector('[data-key="practice"]').focus();
+        syncActive();
+      }
+    });
     // The Arcade is its own page (/arcade): the games, on any skill in the bank.
     sheet.querySelector('#mbn-arcade').addEventListener('click', function () { closeSheet(); window.location.href = '/arcade'; });
     var warmup = sheet.querySelector('#mbn-warmup');
@@ -231,6 +255,7 @@
     if (input) {
       input.addEventListener('focusin', function () {
         if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+        closeSheet();
         nav.classList.add('mbn-away');
       });
       input.addEventListener('focusout', function () {

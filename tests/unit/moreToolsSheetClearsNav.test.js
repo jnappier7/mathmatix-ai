@@ -16,5 +16,40 @@ test('the nav reserves its own height inside the More Tools sheet', () => {
 });
 
 test('bottom-nav.js cache-buster moved', () => {
-  expect(read('public/chat.html')).toMatch(/\/js\/bottom-nav\.js\?v=6"/); // bumped again when the Practice sheet gained Practice Pack
+  expect(read('public/chat.html')).toMatch(/\/js\/bottom-nav\.js\?v=7"/); // bumped again for Practice dismissal
+});
+
+test('Practice dismisses on worksheet launch, second tap, Escape and composer focus', () => {
+  // jsdom 27 needs a native Node module loader outside the Jest worker.
+  const probe = function () {
+    const { JSDOM } = require('jsdom');
+    const assert = require('node:assert/strict');
+    const { window } = new JSDOM('<input id="user-input">', { runScripts: 'outside-only' });
+    const doc = window.document;
+    window.MM_FEATURES = { bottomNav: true };
+    window.eval(require('fs').readFileSync('public/js/bottom-nav.js', 'utf8'));
+    doc.dispatchEvent(new window.Event('DOMContentLoaded'));
+    const tab = doc.querySelector('[data-key="practice"]');
+    const sheet = doc.querySelector('.mbn-sheet');
+    const link = doc.querySelector('#mbn-pack');
+    link.addEventListener('click', e => e.preventDefault());
+    for (const dismiss of [
+      () => link.click(),
+      () => tab.click(),
+      () => doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })),
+      () => doc.querySelector('input').focus(),
+    ]) {
+      tab.click();
+      assert.equal(sheet.inert, false);
+      assert.equal(sheet.classList.contains('open'), true);
+      dismiss();
+      assert.equal(sheet.inert, true);
+      assert.equal(sheet.classList.contains('open'), false);
+      assert.equal(tab.getAttribute('aria-expanded'), 'false');
+    }
+    window.close();
+  };
+  require('child_process').execFileSync(process.execPath, ['-e', '(' + probe.toString() + ')()'], {
+    cwd: path.resolve(__dirname, '../..'), timeout: 8000,
+  });
 });
