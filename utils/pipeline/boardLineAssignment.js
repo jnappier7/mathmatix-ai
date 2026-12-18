@@ -95,7 +95,23 @@ function rechecksLine(message, current) {
   const attempt = lineTurn([], text, current.problemTex);
   if (!attempt || attempt.some(c => c.action === 'pose')) return false;
   if (text.includes('=')) return attempt.some(c => c.action === 'verify');
-  return /\b(?:both sides|confirm my equation|check my (?:equation|answer)|is my equation (?:right|correct))\b/i.test(text);
+  // A question about operations on both sides still needs teaching.
+  if (/\b(?:why|how|explain|teach|show|help)\b/i.test(text)) return false;
+  return /\b(?:confirm my equation|check my (?:equation|answer)|is my equation (?:right|correct))\b/i.test(text);
 }
 
-module.exports = { lineTurn, rechecksLine };
+function lineFeedback(tutor, recheck, message) {
+  const lead = new Map([
+    ['bob', 'Everything lines up!'],
+    ['maya', 'You got it!'],
+    ['ms-maria', '¡Muy bien!'],
+    ['mr-nappier', 'Nice work.'],
+  ]).get(tutor) || 'Yes,';
+  if (recheck && String(message).includes('=')) {
+    return lead + ' That’s the same line. Both equations pass through the given point and have the same slope, so they describe exactly one line.';
+  }
+  if (recheck) return lead + ' Your saved equation matches both the point and the slope. That completes the line problem.';
+  return lead + (lead === 'Yes,' ? ' your' : ' Your') + ' equation matches both the point and the slope. Substituting the point makes both sides equal.';
+}
+
+module.exports = { lineTurn, rechecksLine, lineFeedback };
