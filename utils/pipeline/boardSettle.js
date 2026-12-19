@@ -143,7 +143,7 @@ function unstatedRoot(tex, message) {
 }
 
 function settleBoardTurn({
-  commands, message = '', pinTex = null, lastBoardAction = null, ledger = null,
+  inverseCommands = null, commands, message = '', pinTex = null, lastBoardAction = null, ledger = null,
   now = new Date(), assistanceFor = null, sourceRef = null, tutorText = null,
 } = {}) {
   let cmds = dropFillIns(commands).commands;
@@ -188,7 +188,11 @@ function settleBoardTurn({
   events.folded = fold.folded;
 
   const line = isWorkBoardEnabled() && lineTurn(cmds, message, pinTex || (lastBoardAction !== 'verify' && focusTex));
-  if (isWorkBoardEnabled() && lastBoardAction === 'verify' && rechecksLine(message, ledger?.current)) {
+  if (isWorkBoardEnabled() && inverseCommands) {
+    // These commands were built from the checked student turn. A pose
+    // after verify starts the next rapid-fire item on its own card.
+    cmds = inverseCommands;
+  } else if (isWorkBoardEnabled() && lastBoardAction === 'verify' && rechecksLine(message, ledger?.current)) {
     cmds = [];
     events.studentLineRechecked = true;
   } else if (line) {
@@ -228,7 +232,7 @@ function settleBoardTurn({
   if (cycleCards.length > 0) {
     nextLast = cycleCards[cycleCards.length - 1].action;
     const poseCard = [...cycleCards].reverse().find(c => c.action === 'pose');
-    if (line && nextLast === 'verify') pin = null;
+    if ((inverseCommands || line) && nextLast === 'verify') pin = null;
     else if (poseCard && poseCard.tex) pin = { tex: poseCard.tex };
     else if (nextLast === 'verify' || nextLast === 'clear') pin = null;
   }

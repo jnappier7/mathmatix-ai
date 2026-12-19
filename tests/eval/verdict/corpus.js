@@ -216,6 +216,15 @@ const DERIVATIVE_OPENING = [
 ];
 
 const SESSIONS = [
+  { id: 'sess-inverse-isolate', topic: 'session', pin: 'f(x)=3x-5',
+    turns: [U('Quiz me on function inverses'), T('To find the inverse, first write y=3x−5 and swap x and y.'),
+      U('x=3y-5'), T('What operation undoes the −5?'), U('(x+6)/3=y'), T('Add 5 to both sides.'),
+      U('x+5=3y'), T('What would you do next?'), U('Divide by 3'), T('What do you get for y?')],
+    correct: ['y=(x+5)/3', '(x+5)/3=y'], wrong: ['y=x+5/3', '(x+6)/3=y'] },
+  { id: 'sess-inverse-rapid', topic: 'session', pin: 'f(x)=4x+1',
+    turns: [U('Rapid fire'), T('Find the inverse of f(x)=2x−7.'), U('y=(x+7)/2'),
+      T('Correct. Next: find the inverse of f(x)=4x+1. Include just the inverse.')],
+    correct: ['y=(x-1)/4', 'f^{-1}(x)=(x-1)/4'], wrong: ['y=(x+1)/4'] },
   // The tutor asked for both numerators; one of the two is wrong.
   { id: 'sess-numerators', topic: 'session', pin: '\\frac{3}{4}+\\frac{2}{3}',
     turns: FRACTION_OPENING,

@@ -57,6 +57,7 @@ const { buildSidecar, mergeLlmSignals, getSignalStats } = require('./sidecar');
 const { computeSessionMood, buildMoodDirective } = require('./sessionMood');
 const { generateSuggestions } = require('./suggestions');
 const { assembleEvidence } = require('./evidenceAccumulator');
+const { quizTurn } = require('./inverseQuiz');
 const { settleBoardTurn, dropFillIns } = require('./boardSettle');
 const { isWorkBoardEnabled } = require('../featureFlags');
 const { assistanceLevelForTurn } = require('./assistanceLadder');
@@ -328,7 +329,8 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
     || (isPolarityQuestion(posedQuestion) && isPolarityAnswer(message));
 
   let conceptualVerificationPromise = null;
-  if (isConceptualTurn && posedQuestion) {
+  const quiz = recheckDepth === 0 && quizTurn(message, ctx);
+  if (!quiz && isConceptualTurn && posedQuestion) {
     const conceptualStart = Date.now();
     conceptualVerificationPromise = llmVerifyConceptual(posedQuestion, message)
       .then(verdict => {
@@ -355,7 +357,7 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
       });
   }
 
-  if (verificationCandidate && !isConceptualTurn) {
+  if (!quiz && verificationCandidate && !isConceptualTurn) {
     // A stated "x = …" finishes the PINNED problem, so grade it against that.
     // Anything else answers the tutor's latest question (pickProblemContext).
     const pinnedProblem = pinnedProblemForAnswer(ctx.conversation?.boardProblem?.tex || null, message);
@@ -513,7 +515,16 @@ async function observeAndDiagnose(message, ctx, { emitStatus = () => {}, recheck
 
   // ── Stage 2: DIAGNOSE ──
   const pinnedAtTurnStart = ctx.conversation?.boardProblem?.tex || null;
-  const diagnosis = await diagnose(observation, {
+  const diagnosis = quiz ? {
+    quiz, type: quiz.correct === null ? 'no_answer' : quiz.correct ? 'correct' : 'incorrect',
+    isCorrect: quiz.correct, isStep: !!quiz.step, answer: quiz.correct === null ? null : message,
+    verificationSource: quiz.correct === null ? null : 'symbolic:inverse',
+    problemInfo: quiz.original ? { content: quiz.original } : null,
+    evidence: quiz.correct === null ? null : {
+      isCorrect: quiz.correct, independenceLevel: null, misconceptionHit: null,
+      responseTimeCategory: null, problemContext: observation.problemContext, timestamp: new Date(),
+    },
+  } : await diagnose(observation, {
     recentAssistantMessages: recentAssistantMessages.map(msg => ({
       content: msg.content,
       problemResult: msg.problemResult,
@@ -760,7 +771,7 @@ async function runPipeline(message, ctx) {
   let testOutIntentDetected = false;
   // In a course, "test me" is answered by the unit checkpoint (routes/chat.js
   // → utils/courseMoveOn) — never also by a single-skill challenge card.
-  if (detectTestOutIntent(message) && !ctx.courseTestOutOffered) {
+  if (!diagnosis.quiz && detectTestOutIntent(message) && !ctx.courseTestOutOffered) {
     testOutIntentDetected = true;
     // The catalog lets a NAMED skill resolve ("a challenge on systems by
     // substitution" → ALG1.EQV.7) instead of falling through to whatever the
@@ -1051,7 +1062,9 @@ async function runPipeline(message, ctx) {
   }
 
   let generatedResult;
-  if (ctx.stream && ctx.res) {
+  if (diagnosis.quiz) {
+    generatedResult = { text: diagnosis.quiz.text };
+  } else if (ctx.stream && ctx.res) {
     emitStatus('writing');
     generatedResult = await generate(assembled, { stream: true, res: ctx.res });
   } else {
@@ -1892,6 +1905,7 @@ async function runPipeline(message, ctx) {
     try {
       const pinTexBefore = ctx.conversation?.boardProblem?.tex || null;
       const settled = settleBoardTurn({
+        inverseCommands: diagnosis.quiz?.commands,
         commands: verified.boardCommands,
         message,
         tutorText: verified.text || null,
