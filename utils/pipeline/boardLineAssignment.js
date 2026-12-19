@@ -114,4 +114,4 @@ function lineFeedback(tutor, recheck, message) {
   return lead + (lead === 'Yes,' ? ' your' : ' Your') + ' equation matches both the point and the slope. Substituting the point makes both sides equal.';
 }
 
-module.exports = { lineTurn, rechecksLine, lineFeedback };
+module.exports = { lineTurn, rechecksLine, lineFeedback, matchesLine: matches };

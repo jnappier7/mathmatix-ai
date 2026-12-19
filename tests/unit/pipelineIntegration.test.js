@@ -497,6 +497,41 @@ describe('Pipeline Integration: runPipeline', () => {
       else process.env.STRUCTURED_TUTOR_RESPONSE = ORIGINAL_FLAG;
     });
 
+    test('inverse quiz accepts the whole answer, preserves grouping and advances only in rapid fire', async () => {
+      const user = mockUser();
+      const conversation = mockConversation([]);
+      async function ask(input) {
+        conversation.messages.push({ role: 'user', content: input });
+        mockLLMResponse('What do you get when you isolate y?');
+        const result = await runPipeline(input, buildCtx(user, conversation));
+        return result;
+      }
+      const start = await ask('Quiz me on function inverses');
+      expect(start.launchChallenge).toBeNull();
+      expect(start.text).toContain('3x-5');
+      expect((await ask('x=3y-5')).text).toContain('swap');
+      const miss = await ask('(x+6)/3=y');
+      expect(miss.text).not.toContain('x+5');
+      expect(miss.boardCommands.some(c => c.action === 'verify')).toBe(false);
+      await ask('x+5=3y');
+      await ask('Divide by 3');
+      const solved = await ask('y=(x+5)/3');
+      expect(solved.problemResult).toBe('correct');
+      expect(solved.text).toMatch(/correct/i);
+      expect(solved.boardCommands.some(c => c.action === 'verify')).toBe(true);
+      const rapid = await ask('Rapid fire');
+      expect(rapid.text).toContain('2x-7');
+      expect(rapid.problemResult).toBeNull();
+      const second = await ask('y=(x+7)/2');
+      expect(second.text).toContain('4x+1');
+      expect(second.text).not.toMatch(/swap|show|explain/i);
+      expect(conversation.boardLedger.current.problemTex).toContain('4x+1');
+      const third = await ask('y=(x-1)/4');
+      expect(third.problemResult).toBe('correct');
+      expect(third.text).toMatch(/correct/i);
+      expect(third.boardCommands.filter(c => c.action === 'verify')).toHaveLength(1);
+    });
+
     test.each([
       'You’ve written the left-hand side. What should it equal, using the slope and the point’s x-coordinate?',
       'Your sign is fixed now. What expression do you get when you put that together with the slope?',
