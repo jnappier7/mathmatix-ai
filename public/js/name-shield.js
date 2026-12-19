@@ -315,8 +315,9 @@ $("prevkeys").onchange = async e => {
   const st = await readKeys([...e.target.files]); S.prev = {}; S.prevNames = {};
   st.forEach(s => { if (s.name && s.code) { S.prev[norm(s.name)] = String(s.code); S.prevNames[norm(s.name)] = s.name; } });
   $("prevnote").textContent = Object.keys(S.prev).length + " named students loaded from earlier keys. They keep their codes.";
-  $("roster").onchange();
+  $("prevclear").classList.toggle("hide", !e.target.files.length); $("roster").onchange();
 };
+$("prevclear").onclick = () => { $("prevkeys").value = ""; S.prev = {}; S.prevNames = {}; $("prevnote").textContent = ""; $("prevclear").classList.add("hide"); S.out = null; $("out1").classList.add("hide"); $("roster").onchange(); };
 
 /* ---------------- export ---------------- */
 function fitText(ctx, text, maxW, maxH) { let fs = Math.floor(maxH); for (; fs > 6; fs--) { ctx.font = "700 " + fs + "px Helvetica, Arial, sans-serif"; if (ctx.measureText(text).width <= maxW) break; } return fs; }
@@ -388,14 +389,24 @@ function renderOut() {
 
 /* ============================== TAB 2: names back ============================== */
 const T2 = { files: [], key: {}, orig: null };
-$("orig2").onchange = async e => { const f = e.target.files[0]; T2.orig = f ? { name: f.name.replace(/\.pdf$/i, ""), bytes: new Uint8Array(await f.arrayBuffer()) } : null; $("originfo2").textContent = f ? "Papers will be added from " + f.name + "." : ""; };
-wireDrop($("drop2"), $("file2"), files => { T2.files = files.filter(f => /\.pdf$/i.test(f.name)); $("info2").textContent = T2.files.map(f => f.name).join(", "); ready2(); });
+// Every file chosen on this tab can be taken back out: a file input alone gives no way to un-choose.
+$("orig2").onchange = async e => { const f = e.target.files[0]; T2.orig = f ? { name: f.name.replace(/\.pdf$/i, ""), bytes: new Uint8Array(await f.arrayBuffer()) } : null; $("originfo2").textContent = f ? "Papers will be added from " + f.name + "." : ""; $("orig2clear").classList.toggle("hide", !f); };
+$("orig2clear").onclick = () => { $("orig2").value = ""; T2.orig = null; $("originfo2").textContent = ""; $("orig2clear").classList.add("hide"); };
+function showFiles2() {
+  const host = $("info2"); host.innerHTML = "";
+  T2.files.forEach(f => {
+    const chip = document.createElement("span"); chip.className = "chip"; chip.textContent = f.name; const x = document.createElement("button"); x.className = "x"; x.title = "Take this file out"; x.setAttribute("aria-label", "Remove " + f.name); x.textContent = "✕";
+    x.onclick = () => { T2.files = T2.files.filter(g => g !== f); showFiles2(); ready2(); }; chip.appendChild(x); host.appendChild(chip);
+  });
+}
+wireDrop($("drop2"), $("file2"), files => { T2.files = files.filter(f => /\.pdf$/i.test(f.name)); showFiles2(); ready2(); });
 $("keys2").onchange = async e => {
   const st = await readKeys([...e.target.files]); T2.key = {}; st.forEach(s => T2.key[String(s.code)] = s);
   const n = Object.keys(T2.key).length, named = Object.values(T2.key).filter(s => s.name).length;
   $("keyinfo2").textContent = n ? n + " codes loaded (" + named + " with typed names; the rest will show the student’s own handwriting)." : "No codes found in that file. Choose the .json key this tool saved.";
-  ready2();
+  $("keys2clear").classList.toggle("hide", !e.target.files.length); ready2();
 };
+$("keys2clear").onclick = () => { $("keys2").value = ""; T2.key = {}; $("keyinfo2").textContent = ""; $("keys2clear").classList.add("hide"); ready2(); };
 // File names that are safe on Mac and Windows.
 function safeName(s) { return [...(s || "").normalize("NFC")].map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c)) ? " " : c).join("").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "student"; }
 // A plain .zip (no compression; PDFs are already compressed). files: [{ name, data: Uint8Array }]
@@ -422,9 +433,9 @@ $("go2").onclick = async () => {
   for (const file of T2.files) {
     $("status2").textContent = "Working on " + file.name + " …";
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer()); const src = await openPdf(bytes.slice()); const hits = []; const missing = new Set(), found = new Set();
+      const bytes = new Uint8Array(await file.arrayBuffer()); const src = await openPdf(bytes.slice()); const hits = []; const missing = new Set(), found = new Set(); let typed = 0;
       for (let i = 1; i <= src.numPages; i++) {
-        const tc = await (await src.getPage(i)).getTextContent();
+        const tc = await (await src.getPage(i)).getTextContent(); typed += tc.items.filter(it => it.str && it.str.trim()).length;
         // horizontal text pieces, in reading order. Some PDFs split "ID 123" into several pieces, so pieces on one line are tried together.
         const its = tc.items.filter(it => it.str && Math.abs(it.transform[1]) <= .01 && Math.abs(it.transform[2]) <= .01).map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, fs: Math.hypot(it.transform[0], it.transform[1]) || it.height }));
         const used = new Set();
@@ -487,6 +498,16 @@ $("go2").onclick = async () => {
         }
       }
       const o = document.createElement("div"); o.className = "o send";
+      // A file with no typed text at all holds only pictures of pages, so no code in it can be read. The usual one is the coded scan from step 1
+      // (this tool stamps it as its producer): its codes are painted into the page pictures. Say so, and offer nothing to save.
+      if (!typed) {
+        let coded = false; try { coded = ((await src.getMetadata()).info || {}).Producer === "Name Shield"; } catch {}
+        o.className = "o"; o.innerHTML = "<h4></h4><p class='warn'></p><p></p>"; o.querySelector("h4").textContent = file.name;
+        o.querySelector(".warn").textContent = coded ? "This is the coded scan itself, so there are no codes here to replace." : "This file has no typed text, only pictures of pages, so the codes in it cannot be read.";
+        o.lastChild.textContent = coded ? "Its codes are part of the page pictures. Choose the files that came back instead: typed feedback that says ID 123 where a name would go. For the papers with their names, use your original scan; the printable key lists each code beside its name."
+          : "This step needs a PDF whose ID 123 codes are typed text, not a scan or a photo of a page. If this came back as pictures, ask for it as a typed PDF, or match the codes by hand with the printable key.";
+        $("out2").appendChild(o); done++; continue;
+      }
       o.innerHTML = "<h4></h4><p>" + hits.length + " name" + (hits.length === 1 ? "" : "s") + " placed for " + found.size + " student" + (found.size === 1 ? "" : "s") + "." + (missing.size ? ' <span class="warn">Codes not in your key: ' + [...missing].join(", ") + ".</span>" : "") + (hits.length ? "" : ' <span class="warn">No “ID 123” codes were found in this file.</span>') + extra + '</p><button class="btn pri">Save</button>';
       o.querySelector("h4").textContent = name; o.querySelector("button").onclick = () => download(outBytes, name, "application/pdf"); $("out2").appendChild(o);
       // One PDF for each student, all in one .zip: that student's pages from this file and, if an original scan was chosen and it matched, their own paper behind them.
